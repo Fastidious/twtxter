@@ -1465,7 +1465,7 @@ func TestKittyUploadFollowsFrame(t *testing.T) {
 		t.Fatal("uploads pending before the test")
 	}
 	h.key("6", "down") // a feed: its profile card has a larger avatar
-	_ = h.app.View()
+	before := strings.Count(h.app.View().Content, "\U0010EEEE")
 	if !h.app.media.HasPending() {
 		t.Fatal("the profile card queued no upload; the test no longer exercises it")
 	}
@@ -1478,7 +1478,9 @@ func TestKittyUploadFollowsFrame(t *testing.T) {
 	if h.app.media.HasPending() {
 		t.Error("the wake-up didn't flush the upload")
 	}
-	if s := h.app.View().Content; !strings.Contains(s, "\U0010EEEE") {
-		t.Error("no Kitty placeholders after the upload")
+	// The card shows the uploaded image now, not the half-blocks it was
+	// first drawn (and cached) with: more cells are Kitty placeholders.
+	if after := strings.Count(h.app.View().Content, "\U0010EEEE"); after <= before {
+		t.Errorf("Kitty placeholder cells %d → %d: the card still shows half-blocks", before, after)
 	}
 }

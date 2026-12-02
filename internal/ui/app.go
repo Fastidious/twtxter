@@ -426,8 +426,11 @@ func (a *App) waitMedia() tea.Cmd {
 	}
 }
 
+// flushMedia sends the queued Kitty uploads. The renders cached since
+// were drawn with half-blocks where those images go, so they're dropped.
 func (a *App) flushMedia() tea.Cmd {
 	if seq := a.media.Flush(); seq != "" {
+		a.cache = map[string]string{}
 		return tea.Raw(seq)
 	}
 	return nil
