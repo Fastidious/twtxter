@@ -185,6 +185,10 @@ func (a *App) paletteEntries() []paletteEntry {
 
 	const app = "App"
 	add(app, ActHelp, "Keyboard shortcuts")
+	es = append(es, paletteEntry{section: app, label: "About", run: func() tea.Cmd {
+		a.overlays = append(a.overlays, &aboutOverlay{})
+		return nil
+	}})
 	add(app, ActQuit, "Quit")
 	return es
 }

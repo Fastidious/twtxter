@@ -40,6 +40,7 @@ type App struct {
 	keys    *Keymap
 	media   *media.Manager
 	version string
+	commit  string
 
 	// imageLoads, when set, receives the commands that load images instead
 	// of Update returning them (see mediaCmd). Tests set it.
@@ -116,7 +117,16 @@ type Options struct {
 	Paths    config.Paths
 	Caps     media.Caps
 	Version  string
+	Commit   string // git commit of the build, "" when unknown
 	Warnings []string
+}
+
+// VersionLabel is how twtxter shows its version: "0.1.0 (abc1234)".
+func VersionLabel(version, commit string) string {
+	if commit == "" {
+		return version
+	}
+	return version + " (" + commit + ")"
 }
 
 // New creates the root model.
@@ -133,6 +143,7 @@ func New(o Options) *App {
 		paths:         o.Paths,
 		keys:          km,
 		version:       o.Version,
+		commit:        o.Commit,
 		theme:         th,
 		dark:          o.Config.UI.Mode != "light",
 		focus:         paneList,

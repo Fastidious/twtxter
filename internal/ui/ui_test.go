@@ -1247,3 +1247,50 @@ func TestProfileCardHints(t *testing.T) {
 		t.Fatalf("fixtures lack a followed feed (%v) or your own (%v)", followed, own)
 	}
 }
+
+// The palette's App section has About, which names the app, says what it
+// is and shows the version with the build's commit.
+func TestAbout(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	h.app.commit = "abc1234"
+	var app []string
+	for _, e := range h.app.paletteEntries() {
+		if e.section == "App" {
+			app = append(app, e.label)
+		}
+	}
+	if want := "Keyboard shortcuts,About,Quit"; strings.Join(app, ",") != want {
+		t.Errorf("App section = %v, want %s", app, want)
+	}
+	h.key("ctrl+p")
+	for _, r := range "about" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	h.key("enter")
+	if len(h.app.overlays) != 1 {
+		t.Fatalf("overlays after running About = %d, want 1", len(h.app.overlays))
+	}
+	if _, ok := h.app.overlays[0].(*aboutOverlay); !ok {
+		t.Fatalf("About opened %T", h.app.overlays[0])
+	}
+	s := h.dump("about")
+	for _, want := range []string{"About", "twtxter", tagline, "Version test (abc1234)"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("about box lacks %q:\n%s", want, s)
+		}
+	}
+	h.key("esc")
+	if len(h.app.overlays) != 0 {
+		t.Errorf("a key didn't close About")
+	}
+}
+
+func TestVersionLabel(t *testing.T) {
+	if got := VersionLabel("0.1.0", ""); got != "0.1.0" {
+		t.Errorf("without commit = %q", got)
+	}
+	if got := VersionLabel("0.1.0", "abc1234-dirty"); got != "0.1.0 (abc1234-dirty)" {
+		t.Errorf("with commit = %q", got)
+	}
+}

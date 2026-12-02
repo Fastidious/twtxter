@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -20,7 +21,35 @@ import (
 	"twtxter/internal/ui"
 )
 
+// version is the release version. Builds made at a release tag set it from
+// the tag (see the Makefile).
 var version = "0.1.0"
+
+// commit is the git commit the binary was built from, as Go records it,
+// with "-dirty" when there were uncommitted changes; "" when unknown.
+func commit() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	var rev string
+	var dirty bool
+	for _, s := range bi.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			dirty = s.Value == "true"
+		}
+	}
+	if len(rev) > 7 {
+		rev = rev[:7]
+	}
+	if rev != "" && dirty {
+		rev += "-dirty"
+	}
+	return rev
+}
 
 func main() {
 	if err := run(); err != nil {
@@ -36,7 +65,7 @@ func run() error {
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("twtxter", version)
+		fmt.Println("twtxter", ui.VersionLabel(version, commit()))
 		return nil
 	}
 	paths.ConfigFile = *cfgPath
@@ -86,6 +115,7 @@ func run() error {
 		Paths:    paths,
 		Caps:     caps,
 		Version:  version,
+		Commit:   commit(),
 		Warnings: append(warnings, notes...),
 	})
 	p := tea.NewProgram(app)

@@ -4,9 +4,11 @@ GO        ?= go
 BIN       ?= bin
 APP       := twtxter
 PKG       := ./...
-# Version: the nearest git tag when in a repository, otherwise the default
-# in cmd/twtxter/main.go. Override with `make build VERSION=1.2.3`.
-VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null)
+# Version: the release tag (v1.2.3 gives 1.2.3) when HEAD is exactly at one,
+# otherwise the default in cmd/twtxter/main.go. Go records the git commit,
+# which twtxter shows next to the version. Override with
+# `make build VERSION=1.2.3`.
+VERSION   ?= $(shell git describe --tags --exact-match 2>/dev/null | sed 's/^v//')
 LDFLAGS   := -s -w $(if $(VERSION),-X main.version=$(VERSION))
 DEMO_DIR  ?= $(CURDIR)/.demo
 DEMO_ADDR ?= 127.0.0.1:8765

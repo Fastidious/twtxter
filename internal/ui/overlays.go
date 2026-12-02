@@ -398,8 +398,29 @@ func (h *helpOverlay) View(a *App) string {
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left, "   ", right)
 	}
 	thread := st.faint.Render("In the thread pane: ⏎ zooms into a branch, esc zooms out, +/- folds replies.")
-	foot := fmt.Sprintf("twtxter %s · images: %s/%s · terminal: %s · any key closes", a.version, a.media.Caps.Inline, a.media.Caps.Overlay, orDash(a.media.Caps.Term))
+	foot := fmt.Sprintf("twtxter %s · images: %s/%s · terminal: %s · any key closes", VersionLabel(a.version, a.commit), a.media.Caps.Inline, a.media.Caps.Overlay, orDash(a.media.Caps.Term))
 	return a.modal("Keyboard", body+"\n\n"+thread, foot, min(lipgloss.Width(body)+4, a.width-2))
+}
+
+// tagline says what twtxter is, in one line.
+const tagline = "A terminal client for twtxt, the decentralised microblog."
+
+// aboutOverlay names the app, says what it is and shows its version.
+type aboutOverlay struct{}
+
+func (o *aboutOverlay) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
+	_, ok := msg.(tea.KeyPressMsg)
+	return ok, nil
+}
+
+func (o *aboutOverlay) View(a *App) string {
+	st := a.st
+	body := strings.Join([]string{
+		st.accent.Bold(true).Render("twtxter"),
+		st.text.Render(tagline),
+		st.muted.Render("Version " + VersionLabel(a.version, a.commit)),
+	}, "\n")
+	return a.modal("About", body, "any key closes", min(lipgloss.Width(body)+4, a.width-2))
 }
 
 func orDash(s string) string {
