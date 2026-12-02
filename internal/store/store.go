@@ -200,6 +200,10 @@ var migrations = []string{
 	// Until v0.2.0, following a feed by another name than its nick was
 	// flagged as a nick change; those flags can't be told from real ones.
 	`UPDATE feeds SET nick_change = ''`,
+	// Feeds v0.1.x couldn't fetch for their Gemini or Gopher URL wait out
+	// that failure's backoff; fetch them at the next sync instead.
+	`UPDATE feeds SET next_fetch = 0, failures = 0
+		WHERE error LIKE 'unsupported URL "gemini://%' OR error LIKE 'unsupported URL "gopher://%'`,
 }
 
 func (s *Store) migrate() error {

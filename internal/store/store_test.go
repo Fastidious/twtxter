@@ -147,3 +147,40 @@ func TestNickChangeFlagsClearedOnUpgrade(t *testing.T) {
 		t.Errorf("after upgrade: %+v, %v", f, err)
 	}
 }
+
+// Feeds v0.1.x refused for their Gemini or Gopher URL are due at once
+// after the upgrade; other failing feeds keep their backoff.
+func TestUnsupportedSchemeFeedsDueOnUpgrade(t *testing.T) {
+	path := t.TempDir() + "/twtxter.db"
+	all := migrations
+	migrations = all[:3]
+	s, err := Open(path)
+	migrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(4 * time.Hour).Unix()
+	for _, row := range [][2]string{
+		{"gemini://a.example/twtxt.txt", `unsupported URL "gemini://a.example/twtxt.txt" (only http and https)`},
+		{"gopher://b.example/0/twtxt.txt", `unsupported URL "gopher://b.example/0/twtxt.txt" (only http and https)`},
+		{"https://c.example/twtxt.txt", "HTTP 404 Not Found"},
+	} {
+		if _, err := s.db.Exec(`INSERT INTO feeds(url, kind, error, failures, next_fetch) VALUES (?, 'peek', ?, 2, ?)`, row[0], row[1], later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	due, _ := s.DueFeeds(time.Now(), KindPeek)
+	if len(due) != 2 {
+		t.Fatalf("due after upgrade = %d feeds, want the Gemini and Gopher ones", len(due))
+	}
+	for _, f := range due {
+		if f.Failures != 0 || f.URL == "https://c.example/twtxt.txt" {
+			t.Errorf("due: %+v", f)
+		}
+	}
+}
