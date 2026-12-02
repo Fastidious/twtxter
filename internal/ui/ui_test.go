@@ -1,0 +1,1249 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"twtxter/internal/config"
+	"twtxter/internal/core"
+	"twtxter/internal/fixtures"
+	"twtxter/internal/media"
+	"twtxter/internal/store"
+	"twtxter/internal/twtxt"
+)
+
+type harness struct {
+	t   *testing.T
+	app *App
+	fx  *fixtures.Server
+	svc *core.Service
+
+	// loads are the image-load commands updates requested; settle runs
+	// them. The harness drops every other command Update returns.
+	loads []tea.Cmd
+}
+
+func newHarness(t *testing.T, proto media.Protocol) *harness {
+	t.Helper()
+	fx := fixtures.NewVirtual("https://me.example/twtxt.txt", time.Now())
+	srv := httptest.NewServer(fx.Handler())
+	t.Cleanup(srv.Close)
+	// Route every fixture host (prologic.example, …) to the test server.
+	orig := http.DefaultTransport
+	addr := srv.Listener.Addr().String()
+	var d net.Dialer
+	http.DefaultTransport = &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return d.DialContext(ctx, network, addr)
+	}}
+	t.Cleanup(func() { http.DefaultTransport = orig })
+
+	dir := t.TempDir()
+	feed := filepath.Join(dir, "twtxt.txt")
+	if err := os.WriteFile(feed, fx.OwnFeed("me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Me = config.Me{Nick: "me", URL: fx.MeURL, FeedFile: feed}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	svc := core.New(cfg, st, "test")
+	ch := make(chan core.SyncEvent, 64)
+	go svc.Sync(context.Background(), false, ch)
+	for range ch {
+	}
+	// Second pass picks up peek feeds discovered in the first.
+	ch = make(chan core.SyncEvent, 64)
+	go svc.Sync(context.Background(), false, ch)
+	for range ch {
+	}
+	paths := config.Paths{ConfigFile: filepath.Join(dir, "config.toml"), ThemesDir: dir, DataDir: dir, CacheDir: dir}
+	caps := media.Caps{Inline: proto, Overlay: proto, CellW: 8, CellH: 16, Term: "test"}
+	app := New(Options{Service: svc, Config: cfg, Paths: paths, Caps: caps, Version: "test"})
+	h := &harness{t: t, app: app, fx: fx, svc: svc}
+	app.imageLoads = func(c tea.Cmd) { h.loads = append(h.loads, c) }
+	ix, err := svc.BuildIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Update(indexMsg{ix: ix})
+	return h
+}
+
+func (h *harness) size(w, ht int) {
+	h.app.Update(tea.WindowSizeMsg{Width: w, Height: ht})
+}
+
+func (h *harness) key(keys ...string) {
+	for _, k := range keys {
+		var msg tea.KeyPressMsg
+		switch k {
+		case "down":
+			msg = tea.KeyPressMsg{Code: tea.KeyDown}
+		case "up":
+			msg = tea.KeyPressMsg{Code: tea.KeyUp}
+		case "enter":
+			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+		case "esc":
+			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
+		case "tab":
+			msg = tea.KeyPressMsg{Code: tea.KeyTab}
+		case "right":
+			msg = tea.KeyPressMsg{Code: tea.KeyRight}
+		case "left":
+			msg = tea.KeyPressMsg{Code: tea.KeyLeft}
+		case "ctrl+p":
+			msg = tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl}
+		case "home":
+			msg = tea.KeyPressMsg{Code: tea.KeyHome}
+		case "end":
+			msg = tea.KeyPressMsg{Code: tea.KeyEnd}
+		case "pgup":
+			msg = tea.KeyPressMsg{Code: tea.KeyPgUp}
+		case "pgdown":
+			msg = tea.KeyPressMsg{Code: tea.KeyPgDown}
+		default:
+			r := []rune(k)[0]
+			msg = tea.KeyPressMsg{Code: r, Text: k}
+		}
+		h.app.Update(msg)
+	}
+}
+
+// settle loads the images the screen wants, as the runtime would: it runs
+// the requested loads and delivers their results, until no more are
+// requested.
+func (h *harness) settle() {
+	h.t.Helper()
+	for i := 0; ; i++ {
+		if i > 50 {
+			h.t.Fatal("image loads never settled")
+		}
+		// Render, then ask for images as the runtime's next update would:
+		// ensureMedia works from what the last frame showed.
+		_ = h.app.View()
+		h.app.mediaCmd(h.app.ensureMedia())
+		if len(h.loads) == 0 {
+			return
+		}
+		loads := h.loads
+		h.loads = nil
+		for _, c := range loads {
+			for _, msg := range runCmd(c) {
+				h.app.Update(msg)
+			}
+		}
+	}
+}
+
+// runCmd runs cmd and every command it batches, returning their messages.
+// Only for commands known not to block, such as image loads.
+func runCmd(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	if b, ok := msg.(tea.BatchMsg); ok {
+		var out []tea.Msg
+		for _, c := range b {
+			out = append(out, runCmd(c)...)
+		}
+		return out
+	}
+	return []tea.Msg{msg}
+}
+
+// screen returns the screen once its images have loaded.
+func (h *harness) screen() string {
+	h.settle()
+	return ansi.Strip(h.app.View().Content)
+}
+
+func (h *harness) dump(name string) string {
+	s := h.screen()
+	if dir := os.Getenv("TWTXTER_SNAPSHOTS"); dir != "" {
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, name+".txt"), []byte(s), 0o644)
+		os.WriteFile(filepath.Join(dir, name+".ansi"), []byte(h.app.View().Content), 0o644)
+	}
+	return s
+}
+
+func TestScreens(t *testing.T) {
+	h := newHarness(t, media.ProtoHalfBlock)
+	for _, sz := range [][2]int{{160, 48}, {120, 40}, {80, 30}} {
+		h.size(sz[0], sz[1])
+		s := h.dump("timeline-" + itoa(sz[0]))
+		lines := strings.Split(s, "\n")
+		if len(lines) != sz[1] {
+			t.Errorf("%dx%d: got %d lines", sz[0], sz[1], len(lines))
+		}
+		for i, l := range lines {
+			if w := ansi.StringWidth(l); w > sz[0] {
+				t.Errorf("%dx%d: line %d is %d wide: %q", sz[0], sz[1], i, w, l)
+				break
+			}
+		}
+		if !strings.Contains(s, "Timeline") {
+			t.Errorf("%dx%d: no timeline title", sz[0], sz[1])
+		}
+	}
+	h.size(160, 48)
+	// Navigate to prologic's root twt and open the deep thread.
+	for i := 0; i < 40; i++ {
+		if tw := h.app.selectedTwt(); tw != nil && strings.Contains(tw.Text, "Anyone tried") && tw.Subject == "" {
+			break
+		}
+		h.key("down")
+	}
+	h.key("enter")
+	s := h.dump("thread-tree")
+	if !strings.Contains(s, "deeper") {
+		t.Errorf("expected depth cap row in thread:\n%s", s)
+	}
+	h.key("t")
+	h.dump("thread-flat")
+	h.key("t")
+	// zoom into the deeper branch
+	for i := 0; i < 12; i++ {
+		if r := h.app.thread.selected(); r != nil && r.kind == rowDeeper {
+			break
+		}
+		h.key("down")
+	}
+	h.key("enter")
+	s = h.dump("thread-zoomed")
+	if !strings.Contains(s, "zoomed") {
+		t.Errorf("expected breadcrumbs:\n%s", s)
+	}
+	h.key("esc", "esc")
+	h.key("2")
+	s = h.dump("mentions")
+	if !strings.Contains(s, "stranger") || !strings.Contains(s, "bender") {
+		t.Errorf("mentions missing entries:\n%s", s)
+	}
+	h.key("6")
+	s = h.dump("feeds")
+	if !strings.Contains(s, "moved permanently") || !strings.Contains(s, "404") {
+		t.Errorf("feeds health missing:\n%s", s)
+	}
+	h.key("5")
+	h.dump("discover")
+	h.key("7")
+	h.dump("me")
+	h.key("1", "g")
+	h.dump("grouped")
+	h.key("g", "n")
+	h.dump("composer")
+	h.key("esc", "ctrl+p")
+	h.dump("palette")
+	h.key("esc", "?")
+	h.dump("help")
+}
+
+func itoa(n int) string {
+	return strings.TrimSpace(strings.Replace(time.Duration(n).String(), "ns", "", 1))
+}
+
+func TestReplyComposerHidesAddressing(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	// Find prologic's root twt and reply to it.
+	var root *store.Twt
+	for _, tw := range h.app.ix.Timeline() {
+		if strings.Contains(tw.Text, "Anyone tried") && tw.Subject == "" {
+			root = tw
+		}
+	}
+	if root == nil {
+		t.Fatal("root twt not found")
+	}
+	h.app.openComposer(composeReply, root, "", core.ReplyText(h.app.ix, root, false))
+	c := h.app.overlays[len(h.app.overlays)-1].(*composer)
+	if c.ta.Value() != "" {
+		t.Fatalf("reply box should start empty, got %q", c.ta.Value())
+	}
+	if strings.Contains(ansi.Strip(h.app.View().Content), "(#"+root.Hash) {
+		t.Errorf("subject hash visible in the composer")
+	}
+	for _, r := range "Great news @prol" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if len(c.sugg) == 0 {
+		t.Fatalf("no @-suggestions for @prol")
+	}
+	h.app.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if got := c.ta.Value(); got != "Great news @prologic " {
+		t.Errorf("autocomplete inserted %q, want a short @nick", got)
+	}
+	h.dump("reply-composer")
+	final := c.finalText(h.app)
+	want := "(#" + root.Hash + ") @<prologic " + root.FeedURL + "> Great news @<prologic " + root.FeedURL + ">"
+	if final != want {
+		t.Errorf("final text\n got %q\nwant %q", final, want)
+	}
+	h.key("esc")
+
+	// Editing an own reply hides its addressing and shows short mentions.
+	var mine *store.Twt
+	for _, tw := range h.app.ix.All {
+		if tw.FeedKind == store.KindOwn && tw.Subject != "" {
+			mine = tw
+		}
+	}
+	if mine == nil {
+		t.Fatal("own reply not found")
+	}
+	prefix, body := twtxt.SplitAddressing(mine.Text)
+	h.app.openComposer(composeEdit, mine, body, prefix)
+	c = h.app.overlays[len(h.app.overlays)-1].(*composer)
+	if strings.Contains(c.ta.Value(), "(#") || strings.Contains(c.ta.Value(), "@<") {
+		t.Errorf("edit box shows addressing: %q", c.ta.Value())
+	}
+	if got := c.finalText(h.app); got != mine.Text {
+		t.Errorf("unchanged edit must round-trip\n got %q\nwant %q", got, mine.Text)
+	}
+}
+
+func TestNickDisambiguation(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	s := h.dump("domains")
+	for _, want := range []string{"xuu xuu.example", "movq movq.example"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("timeline rows lack %q", want)
+		}
+	}
+	// movq's reply mentions the *other* xuu: the mention carries its domain.
+	var reply *store.Twt
+	for _, tw := range h.app.ix.All {
+		if strings.Contains(tw.Text, "Ha, two of you!") {
+			reply = tw
+		}
+	}
+	if reply == nil {
+		t.Fatal("fixture reply not found")
+	}
+	body := ansi.Strip(strings.Join(h.app.renderBody(reply, bodyOpts{width: 80}).lines, "\n"))
+	if !strings.Contains(body, "@xuu@pod.example") {
+		t.Errorf("ambiguous mention not qualified: %q", body)
+	}
+	// An unambiguous mention stays short.
+	if b := ansi.Strip(strings.Join(h.app.renderBody(h.app.ix.Lookup(h.app.ix.RootOf(reply)), bodyOpts{width: 80}).lines, "\n")); strings.Contains(b, "@prologic@") {
+		t.Errorf("unambiguous mention qualified: %q", b)
+	}
+	// Typing "@xuu" by hand must not guess which xuu is meant.
+	c := &composer{mentions: map[string]string{}}
+	if got := h.app.expandMentions("hi @xuu", c.mentions); got != "hi @xuu" {
+		t.Errorf("ambiguous @xuu expanded to %q", got)
+	}
+	if got := h.app.expandMentions("hi @movq", c.mentions); got != "hi @<movq "+h.fx.URL("movq")+">" {
+		t.Errorf("@movq expanded to %q", got)
+	}
+	// "never" hides handles everywhere.
+	h.app.cfg.UI.ShowDomain = "never"
+	h.app.cache = map[string]string{}
+	if s := h.screen(); strings.Contains(s, "xuu.example") {
+		t.Errorf("show_domain=never still shows domains")
+	}
+}
+
+func TestComposerHasFixedHeight(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	root := h.app.ix.Timeline()[0]
+	h.app.openComposer(composeReply, root, "", core.ReplyText(h.app.ix, root, false))
+	c := h.app.overlays[len(h.app.overlays)-1].(*composer)
+	height := func() int { return lipgloss.Height(c.View(h.app)) }
+	want := height()
+	typeText := func(s string) {
+		for _, r := range s {
+			if r == '\n' {
+				h.app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+				continue
+			}
+			h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+	}
+	steps := []string{
+		"hello",
+		" and a much longer sentence that wraps across the preview area more than once, surely",
+		"\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline",
+		" @mo", // suggestions open
+	}
+	for i, s := range steps {
+		typeText(s)
+		if got := height(); got != want {
+			t.Errorf("step %d: composer height %d, want %d", i, got, want)
+		}
+	}
+	if len(c.sugg) == 0 {
+		t.Errorf("suggestions should be showing")
+	}
+	h.dump("composer-fixed")
+}
+
+func TestComposerTextUsesThemeColor(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	h.app.openComposer(composeNew, nil, "", "")
+	c := h.app.overlays[len(h.app.overlays)-1].(*composer)
+	for _, r := range "Great" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	// The cursor line must carry the theme's text color, not the
+	// terminal's default foreground.
+	r, g, b, _ := h.app.st.p.Text.RGBA()
+	want := fmt.Sprintf("38;2;%d;%d;%d", r>>8, g>>8, b>>8)
+	line := strings.Split(c.ta.View(), "\n")[0]
+	if !strings.Contains(line, want) {
+		t.Errorf("cursor line lacks the theme text color %s: %q", want, line)
+	}
+}
+
+func TestMetadataFormNavigation(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	h.app.openMetaEditor()
+	fm := h.app.overlays[len(h.app.overlays)-1].(*formOverlay).fm
+	links := -1
+	for i, f := range fm.fields {
+		if f.area != nil {
+			links = i
+		}
+	}
+	if links < 1 || links == len(fm.fields)-1 {
+		t.Fatalf("expected a multi-line Links field in the middle, got index %d", links)
+	}
+	for fm.cur != links {
+		h.key("down")
+	}
+	h.key("up")
+	if fm.cur != links-1 {
+		t.Fatalf("↑ on the first line of Links should go to the previous field, cur=%d", fm.cur)
+	}
+	h.key("down")
+	// Two lines of links: ↑/↓ move inside the field first.
+	for _, r := range "Blog https://a.example" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	h.key("enter")
+	for _, r := range "Code https://b.example" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	h.key("up")
+	if fm.cur != links {
+		t.Fatalf("↑ on the second line should stay in Links, cur=%d", fm.cur)
+	}
+	h.key("down")
+	if fm.cur != links {
+		t.Fatalf("↓ back to the last line should stay in Links, cur=%d", fm.cur)
+	}
+	h.key("down")
+	if fm.cur != links+1 {
+		t.Fatalf("↓ on the last line should go to the next field, cur=%d", fm.cur)
+	}
+	h.key("up")
+	h.key("up")
+	h.key("up")
+	if fm.cur != links-1 {
+		t.Errorf("↑ from the first line should leave Links, cur=%d", fm.cur)
+	}
+}
+
+func TestMetadataFormHasFixedHeight(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	h.app.openMetaEditor()
+	o := h.app.overlays[len(h.app.overlays)-1].(*formOverlay)
+	want := lipgloss.Height(o.View(h.app))
+	for i := 0; i < len(o.fm.fields)*2; i++ {
+		h.key("tab")
+		if got := lipgloss.Height(o.View(h.app)); got != want {
+			t.Fatalf("form height changed to %d (want %d) on field %d", got, want, o.fm.cur)
+		}
+	}
+	h.dump("metaform")
+	o.fm.err = "Refresh must be a positive number of seconds"
+	if got := lipgloss.Height(o.View(h.app)); got != want {
+		t.Errorf("an error changed the form height to %d (want %d)", got, want)
+	}
+}
+
+func TestPalette(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	labels := func() (map[string]bool, []string) {
+		m := map[string]bool{}
+		var sections []string
+		for _, e := range h.app.paletteEntries() {
+			m[e.label] = true
+			if len(sections) == 0 || sections[len(sections)-1] != e.section {
+				sections = append(sections, e.section)
+			}
+		}
+		return m, sections
+	}
+	got, sections := labels()
+	for l := range got {
+		if strings.HasPrefix(l, "Go to ") {
+			t.Errorf("palette still has %q", l)
+		}
+	}
+	want := []string{"Write", "Selected twt", "Views", "Reading", "Feeds", "Your feed", "Appearance", "App"}
+	if strings.Join(sections, ",") != strings.Join(want, ",") {
+		t.Errorf("sections = %v, want %v", sections, want)
+	}
+	// Someone else's twt: no edit/delete; follow state is reflected.
+	if got["Edit twt"] || got["Delete twt"] {
+		t.Errorf("edit/delete offered for someone else's twt")
+	}
+	if !got["Unfollow "+h.app.authorNick(h.app.selectedTwt())] {
+		t.Errorf("no unfollow for a followed author: %v", got)
+	}
+	// Your own twt: edit/delete appear.
+	h.key("7", "down")
+	if got, _ = labels(); !got["Edit twt"] || !got["Delete twt"] {
+		t.Errorf("edit/delete missing on your own twt")
+	}
+	// Fixed height while filtering, and running a command works.
+	h.key("ctrl+p")
+	p := h.app.overlays[len(h.app.overlays)-1].(*paletteOverlay)
+	height := lipgloss.Height(p.View(h.app))
+	for _, r := range "mentions" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		if got := lipgloss.Height(p.View(h.app)); got != height {
+			t.Fatalf("palette height changed to %d (want %d)", got, height)
+		}
+	}
+	if e := p.entries[p.rows[p.cursor].entry]; e.label != "Mentions" {
+		t.Errorf("best match for 'mentions' = %q", e.label)
+	}
+	h.key("enter")
+	if h.app.view.kind != vMentions || len(h.app.overlays) != 0 {
+		t.Errorf("running 'Mentions' didn't switch views (view %v, overlays %d)", h.app.view.kind, len(h.app.overlays))
+	}
+	h.key("ctrl+p")
+	h.dump("palette-grouped")
+}
+
+func TestPublishingSettings(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := config.WriteNew(cfgPath, h.app.cfg.Me, "old-hook"); err != nil {
+		t.Fatal(err)
+	}
+	h.app.cfg.Path = cfgPath
+
+	// Open it from the palette.
+	h.key("ctrl+p")
+	for _, r := range "publishing" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	h.key("enter")
+	o, ok := h.app.overlays[len(h.app.overlays)-1].(*publishOverlay)
+	if !ok {
+		t.Fatalf("palette didn't open publishing settings: %T", h.app.overlays[len(h.app.overlays)-1])
+	}
+	height := lipgloss.Height(o.View(h.app))
+
+	// Type a new command (unsaved) and test it.
+	in := &o.fm.fields[0].input
+	in.SetValue(`echo "published $TWTXTER_ACTION from $(basename "$TWTXTER_FEED_FILE")"`)
+	cmd := o.test(h.app)
+	if !o.running || lipgloss.Height(o.View(h.app)) != height {
+		t.Fatalf("test didn't start, or the form resized")
+	}
+	for _, c := range cmd().(tea.BatchMsg) {
+		if m, ok := c().(publishTestMsg); ok {
+			h.app.Update(m)
+		}
+	}
+	if o.running || o.result == nil || o.result.Err != nil || o.result.Output != "published test from twtxt.txt" {
+		t.Fatalf("test result = %+v", o.result)
+	}
+	if lipgloss.Height(o.View(h.app)) != height {
+		t.Errorf("the test output resized the form")
+	}
+	h.dump("publish-settings")
+	if h.app.cfg.Publish.Hook != "" {
+		t.Errorf("testing must not save the hook")
+	}
+
+	// Save: config file updated in place, applied without restart.
+	h.app.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if len(h.app.overlays) != 0 {
+		t.Fatalf("form didn't close on save: err=%q", o.fm.err)
+	}
+	cfg, _, err := config.Load(cfgPath)
+	if err != nil || !strings.HasPrefix(cfg.Publish.Hook, `echo "published`) {
+		t.Fatalf("config not updated: %v %q", err, cfg.Publish.Hook)
+	}
+	b, _ := os.ReadFile(cfgPath)
+	if !strings.Contains(string(b), "# Runs after every change to your feed") {
+		t.Errorf("config comments were lost")
+	}
+	if res := h.svc.RunHook(context.Background(), core.Change{Action: "post", Files: []string{h.app.cfg.Me.FeedFile}}); res.Output != "published post from twtxt.txt" {
+		t.Errorf("new hook not in effect: %+v", res)
+	}
+}
+
+func TestMetadataFeedURLChange(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	config.WriteNew(cfgPath, h.app.cfg.Me, "")
+	h.app.cfg.Path = cfgPath
+	h.app.openMetaEditor()
+	o := h.app.overlays[len(h.app.overlays)-1].(*formOverlay)
+	o.fm.fields[1].input.SetValue("https://me.example/~me/twtxt.txt")
+	ctrlS := tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
+	h.app.Update(ctrlS)
+	if len(h.app.overlays) == 0 || !strings.Contains(o.fm.err, "ctrl+s again") {
+		t.Fatalf("changing the URL with twts must ask to confirm, err=%q", o.fm.err)
+	}
+	_, cmd := h.app.Update(ctrlS)
+	if len(h.app.overlays) != 0 {
+		t.Fatalf("confirming didn't save: %q", o.fm.err)
+	}
+	if cfg, _, _ := config.Load(cfgPath); cfg.Me.URL != "https://me.example/~me/twtxt.txt" {
+		t.Errorf("config me.url = %q", cfg.Me.URL)
+	}
+	// Run the save (the change command, then its effects).
+	var change changeMsg
+	switch m := cmd().(type) {
+	case changeMsg:
+		change = m
+	case tea.BatchMsg:
+		for _, c := range m {
+			if c == nil {
+				continue
+			}
+			if cm, ok := c().(changeMsg); ok {
+				change = cm
+			}
+		}
+	}
+	if change.err != nil {
+		t.Fatal(change.err)
+	}
+	ff, _ := h.svc.LoadOwn()
+	if got := ff.Parse().Meta.URLs(); len(got) == 0 || got[0] != "https://me.example/~me/twtxt.txt" {
+		t.Errorf("feed # url = %v", got)
+	}
+	owns, _ := h.svc.Store.Feeds(store.KindOwn)
+	if len(owns) != 1 {
+		t.Errorf("own feed records = %d, want 1", len(owns))
+	}
+}
+
+func TestMarkViewRead(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	unread := func(ts []*store.Twt) int { return core.UnreadCount(ts) }
+	if unread(h.app.ix.Timeline()) == 0 {
+		t.Fatal("fixture timeline should start with unread twts")
+	}
+	// The stranger's mention isn't in the timeline: it must stay unread.
+	var stranger *store.Twt
+	for _, tw := range h.app.ix.Mentions() {
+		if tw.FeedKind == store.KindPeek && !tw.Read {
+			stranger = tw
+		}
+	}
+	if stranger == nil {
+		t.Fatal("expected an unread mention from a feed you don't follow")
+	}
+	labels := map[string]bool{}
+	for _, e := range h.app.paletteEntries() {
+		labels[e.label] = true
+	}
+	if !labels["Mark timeline as read"] || !labels["Mark everything as read"] {
+		t.Errorf("palette lacks mark-read entries: %v", labels)
+	}
+
+	// The list's border shows the unread count with the hint.
+	if s := h.screen(); !strings.Contains(s, "unread · A mark read") {
+		t.Errorf("no mark-read hint in the list border")
+	}
+	if _, note := h.app.listTitle(24); strings.Contains(ansi.Strip(note), "mark read") || !strings.Contains(ansi.Strip(note), "unread") {
+		t.Errorf("narrow list should show just the count, got %q", ansi.Strip(note))
+	}
+	h.key("A")
+	c, ok := h.app.overlays[len(h.app.overlays)-1].(*confirmOverlay)
+	if !ok || !strings.Contains(c.text, "in Timeline as read?") {
+		t.Fatalf("A should ask first, got %+v", h.app.overlays)
+	}
+	_, cmd := h.app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if len(h.app.overlays) != 0 {
+		t.Fatal("enter should confirm")
+	}
+	if n := unread(h.app.ix.Timeline()); n != 0 {
+		t.Errorf("%d twts still unread in the timeline", n)
+	}
+	if stranger.Read {
+		t.Errorf("a mention outside the timeline was marked read")
+	}
+	if s := h.screen(); strings.Contains(s, "mark read") {
+		t.Errorf("hint still shown with nothing unread")
+	}
+	if m, ok := cmd().(infoMsg); !ok || !strings.Contains(string(m), "as read") {
+		t.Errorf("persisting returned %v", m)
+	}
+	// Persisted: a fresh index agrees.
+	ix, _ := h.svc.BuildIndex()
+	if n := unread(ix.Timeline()); n != 0 {
+		t.Errorf("after reload %d timeline twts are unread", n)
+	}
+	// Nothing left: no dialog, just a note.
+	h.key("A")
+	if len(h.app.overlays) != 0 {
+		t.Errorf("no dialog expected when nothing is unread")
+	}
+	// In Mentions, A covers mentions (explicit mode, so opening the view
+	// doesn't mark the selected mention read on its own).
+	h.app.cfg.UI.MarkRead = "explicit"
+	h.key("2", "A")
+	if len(h.app.overlays) == 0 {
+		t.Fatalf("A in Mentions should ask to mark the unread mention")
+	}
+	if c, ok := h.app.overlays[len(h.app.overlays)-1].(*confirmOverlay); !ok || !strings.Contains(c.text, "1 unread twt in Mentions") {
+		t.Errorf("A in Mentions should offer to mark mentions, got %+v", h.app.overlays[len(h.app.overlays)-1])
+	}
+}
+
+func TestProfileCardWrapsLinksWhole(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	labels := []string{"About me", "EIS Council Website", "Home page", "My Bandcamp collection",
+		"My GitHub Profile", "My Google Scholar Page", "My LinkedIn profile"}
+	var feed strings.Builder
+	for i, l := range labels {
+		feed.WriteString("# link = " + l + " https://links.example/" + itoa(i) + "\n")
+	}
+	long := strings.Repeat("A very long link label ", 8)
+	feed.WriteString("# link = " + long + "https://links.example/long\n")
+	f := &store.Feed{URL: "https://anthony.example/twtxt.txt", Kind: store.KindFollow, Nick: "abucci",
+		Meta: twtxt.ParseBytes([]byte(feed.String())).Meta}
+
+	const width = 100
+	contentCol := gutterW + 10 + 2 // the gutter, then profileCard's 10-column avatar and its gap
+	card := ansi.Strip(h.app.profileCard(f, width, false))
+	lines := strings.Split(strings.TrimSuffix(card, "\n"), "\n")
+	for i, l := range lines {
+		if w := ansi.StringWidth(l); w != width {
+			t.Errorf("line %d is %d cells wide, want %d: %q", i, w, width, l)
+		}
+	}
+	for _, label := range labels {
+		found := false
+		for _, l := range lines {
+			if j := strings.Index(l, label); j >= 0 {
+				found = true
+				if col := ansi.StringWidth(l[:j]); col < contentCol {
+					t.Errorf("link %q starts at column %d, left of the content column %d", label, col, contentCol)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("link %q is not on a single line:\n%s", label, card)
+		}
+	}
+	shortened := false
+	for _, l := range lines {
+		if strings.Contains(l, "A very long link label") && strings.HasSuffix(strings.TrimRight(l, " "), "…") {
+			shortened = true
+		}
+	}
+	if !shortened {
+		t.Errorf("overlong link label not shortened:\n%s", card)
+	}
+
+	// An entry holding a newline still gets the gutter and avatar column.
+	got := strings.Split(ansi.Strip(h.app.compose(false, "", 4, []string{"one\ntwo"}, 20)), "\n")
+	if len(got) != 2 || !strings.HasPrefix(got[1], strings.Repeat(" ", gutterW+4)+"two") {
+		t.Errorf("compose with an embedded newline: %q", got)
+	}
+}
+
+func TestStableWidths(t *testing.T) {
+	plain := "╭─ Timeline ─╮\n│ ▀▀ hello … │\n╰────────────╯"
+	if got := stableWidths(plain); got != plain {
+		t.Errorf("a frame without disputed clusters changed: %q", got)
+	}
+	link := "\x1b]8;;https://example.com/👨‍💻\x1b\\"
+	frame := "\x1b[1mby Method 🇦🇺👨‍💻👨‍🦯🏹♔ 🏓⚯ 👨‍👩‍👧‍👧🛥\x1b[0m end\n" +
+		link + "❤️ 👍🏽 1️⃣ 🏳️‍🌈\x1b]8;;\x1b\\ ok"
+	got := stableWidths(frame)
+	if !strings.Contains(got, link) {
+		t.Errorf("hyperlink target was rewritten: %q", got)
+	}
+	in, out := strings.Split(frame, "\n"), strings.Split(got, "\n")
+	for i := range in {
+		gw := ansi.StringWidth(in[i])
+		if w := ansi.StringWidth(out[i]); w != gw {
+			t.Errorf("line %d: width %d, the layout's was %d: %q", i, w, gw, out[i])
+		}
+		if w := ansi.StringWidthWc(out[i]); w != gw {
+			t.Errorf("line %d: the renderer would count %d cells, the layout %d: %q", i, w, gw, out[i])
+		}
+	}
+	for _, want := range []string{"🇦🇺👨👨🏹♔", "👨🛥", "❤  👍 1  🏳  ok"} {
+		if !strings.Contains(ansi.Strip(got), want) {
+			t.Errorf("stable output lacks %q: %q", want, ansi.Strip(got))
+		}
+	}
+}
+
+func TestFrameFitsRendererWithoutUnicodeCore(t *testing.T) {
+	h := newHarness(t, media.ProtoHalfBlock)
+	h.size(120, 40)
+	h.app.toast(toastInfo, "Problems are Solved by Method\\\" 🇦🇺👨‍💻👨‍🦯🏹♔ 🏓⚯ 👨‍👩‍👧‍👧🛥 -- James ❤️ 1️⃣")
+	stable := strings.Split(h.app.View().Content, "\n")
+	// Once the terminal confirms mode 2027, emoji are left as they are.
+	h.app.Update(tea.ModeReportMsg{Mode: ansi.ModeUnicodeCore, Value: ansi.ModeReset})
+	full := h.app.View().Content
+	if !h.app.unicodeCore || !strings.Contains(full, "👨‍👩‍👧‍👧") {
+		t.Fatalf("with Unicode core mode the frame should keep ZWJ sequences")
+	}
+	if strings.Contains(strings.Join(stable, "\n"), "👨‍👩‍👧‍👧") {
+		t.Errorf("without Unicode core mode a ZWJ sequence reached the renderer")
+	}
+	for i, l := range strings.Split(full, "\n") {
+		want := ansi.StringWidth(l) // the width the layout gave the line
+		if w := ansi.StringWidth(stable[i]); w != want {
+			t.Errorf("line %d: stabilizing changed its width from %d to %d", i, want, w)
+		}
+		if w := ansi.StringWidthWc(stable[i]); w != want {
+			t.Errorf("line %d is %d cells to a rune-counting renderer, the layout made it %d: %q", i, w, want, ansi.Strip(stable[i]))
+		}
+	}
+}
+
+// The view toggles (g, t) last the session; the palette offers to make the
+// current state the default, writing it to config.toml.
+func TestSaveViewDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		key, query, label, from, to, toast string
+		saved                              func(*config.Config) string
+	}{
+		{"g", "always open", "Always open the timeline", "chronological", "grouped", "grouped by conversation",
+			func(c *config.Config) string { return c.UI.Timeline }},
+		{"t", "always show", "Always show threads", "tree", "flat", "as flat lists",
+			func(c *config.Config) string { return c.UI.ThreadView }},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			h := newHarness(t, media.ProtoIdenticon)
+			h.size(160, 48)
+			cfgPath := filepath.Join(t.TempDir(), "config.toml")
+			if err := config.WriteNew(cfgPath, h.app.cfg.Me, ""); err != nil {
+				t.Fatal(err)
+			}
+			h.app.cfg.Path = cfgPath
+			saved := func() string {
+				cfg, _, err := config.Load(cfgPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return tc.saved(cfg)
+			}
+			offered := func() bool {
+				for _, e := range h.app.paletteEntries() {
+					if strings.HasPrefix(e.label, tc.label) {
+						return true
+					}
+				}
+				return false
+			}
+			if offered() {
+				t.Fatal("offered to save what is already the default")
+			}
+
+			// The key changes it for this session only.
+			h.key(tc.key)
+			if !offered() {
+				t.Fatalf("not offered after %s", tc.key)
+			}
+			if got := saved(); got != tc.from {
+				t.Fatalf("%s alone saved %q", tc.key, got)
+			}
+
+			// Saving it from the palette writes the config.
+			h.key("ctrl+p")
+			for _, r := range tc.query {
+				h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+			}
+			h.key("enter")
+			if got := saved(); got != tc.to {
+				t.Fatalf("saved %q, want %q", got, tc.to)
+			}
+			if got := tc.saved(h.app.cfg); got != tc.to || offered() {
+				t.Errorf("still offered after saving (cfg %q)", got)
+			}
+			if last := h.app.toasts[len(h.app.toasts)-1]; last.kind != toastOK || !strings.Contains(last.text, tc.toast) {
+				t.Errorf("toast = %+v", last)
+			}
+
+			// Toggled back: offered again, the other way round.
+			h.key(tc.key)
+			if !offered() {
+				t.Error("not offered after toggling back")
+			}
+		})
+	}
+}
+
+// Every wrapped line carries the style: wrapping an already styled string
+// left later lines in the terminal's default foreground.
+func TestWrapStyledColorsEveryLine(t *testing.T) {
+	s := lipgloss.NewStyle().Foreground(lipgloss.Color("#eeeeee"))
+	open := strings.TrimSuffix(s.Render("x"), "x\x1b[m")
+	lines := wrapStyled(s, "A geek, coder, gamer, tinkerer, husband, father, server admin", 20)
+	if len(lines) < 3 {
+		t.Fatalf("expected the text to wrap, got %q", lines)
+	}
+	for i, l := range lines {
+		if !strings.HasPrefix(l, open) {
+			t.Errorf("line %d lacks the style's opening sequence: %q", i, l)
+		}
+		if w := ansi.StringWidth(l); w > 20 {
+			t.Errorf("line %d is %d cells wide, want at most 20", i, w)
+		}
+	}
+}
+
+// Menu options never wrap: long labels (URLs) are cut with "…", and the
+// footer fits on one line.
+func TestMenuOptionsDontWrap(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	long := "https://example.com/" + strings.Repeat("very-long-path-segment/", 10) + "twtxt.txt"
+	h.app.height = 40
+	for _, width := range []int{200, 70} {
+		h.app.width = width
+		m := &menuOverlay{title: "Open link", opts: []menuOption{
+			{label: superscript(1) + " example.com"},
+			{label: superscript(2) + " " + shortURL(long, menuMaxW)},
+		}}
+		lines := strings.Split(ansi.Strip(m.View(h.app)), "\n")
+		// border, title, blank, 2 options, blank, footer, border
+		if len(lines) != 8 {
+			t.Errorf("width %d: menu is %d lines, want 8:\n%s", width, len(lines), strings.Join(lines, "\n"))
+			continue
+		}
+		if !strings.Contains(lines[4], "example.com/very") || !strings.Contains(lines[4], "…") {
+			t.Errorf("width %d: long URL not cut on its line: %q", width, lines[4])
+		}
+		if !strings.Contains(lines[6], "esc cancel") {
+			t.Errorf("width %d: footer wrapped: %q", width, lines[6])
+		}
+		if w := ansi.StringWidth(lines[0]); w > width-4 {
+			t.Errorf("width %d: menu is %d cells wide", width, w)
+		}
+	}
+}
+
+// Options past the ninth get letter keys (skipping "q", which closes).
+func TestMenuLetterKeys(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.app.width, h.app.height = 120, 50
+	picked := -1
+	open := func() {
+		var opts []menuOption
+		for i := 0; i < 30; i++ {
+			i := i
+			opts = append(opts, menuOption{label: "option " + itoa(i+1), run: func() tea.Cmd { picked = i; return nil }})
+		}
+		h.app.overlays = nil
+		h.app.menu("Many", opts)
+	}
+	open()
+	view := ansi.Strip(h.app.overlays[0].View(h.app))
+	for _, want := range []string{"9 option 9", "a option 10", "p option 25", "r option 26"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("menu lacks %q:\n%s", want, view)
+		}
+	}
+	for key, want := range map[string]int{"3": 2, "a": 9, "p": 24, "r": 25} {
+		open()
+		picked = -1
+		h.key(key)
+		if picked != want || len(h.app.overlays) != 0 {
+			t.Errorf("key %q picked %d (overlays %d), want %d", key, picked, len(h.app.overlays), want)
+		}
+	}
+	open()
+	picked = -1
+	h.key("q")
+	if picked != -1 || len(h.app.overlays) != 0 {
+		t.Errorf("q should close the menu without picking, picked %d", picked)
+	}
+}
+
+// A menu taller than the screen scrolls with the cursor and marks what is
+// hidden above and below; its height stays put.
+func TestMenuScrolls(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.app.width, h.app.height = 120, 20
+	picked := -1
+	var opts []menuOption
+	for i := 0; i < 30; i++ {
+		i := i
+		opts = append(opts, menuOption{label: "option " + itoa(i+1), run: func() tea.Cmd { picked = i; return nil }})
+	}
+	h.app.menu("Many", opts)
+	m := h.app.overlays[0].(*menuOverlay)
+	view := func() string { return ansi.Strip(m.View(h.app)) }
+	height := lipgloss.Height(view())
+	if height > h.app.height {
+		t.Fatalf("menu is %d lines on a %d-line screen", height, h.app.height)
+	}
+	check := func(when string, want, notWant []string) {
+		t.Helper()
+		v := view()
+		if lipgloss.Height(v) != height {
+			t.Errorf("%s: height changed to %d from %d", when, lipgloss.Height(v), height)
+		}
+		for _, s := range want {
+			if !strings.Contains(v, s) {
+				t.Errorf("%s: missing %q:\n%s", when, s, v)
+			}
+		}
+		for _, s := range notWant {
+			if strings.Contains(v, s) {
+				t.Errorf("%s: unexpected %q:\n%s", when, s, v)
+			}
+		}
+	}
+	check("at the top", []string{"› 1 option 1", "↓ 20 more"}, []string{"↑ ", "option 11 "})
+	h.key("down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down")
+	check("after 12 downs", []string{"› d option 13", "↑ 3 more", "↓ 17 more"}, []string{"option 3 "})
+	h.key("end")
+	check("at the end", []string{"› v option 30", "↑ 20 more"}, []string{"↓ 1", "↓ 2"})
+	h.key("home")
+	check("back home", []string{"› 1 option 1"}, []string{"↑ "})
+	h.key("pgdown")
+	check("one page down", []string{"› b option 11"}, nil)
+	h.key("t") // option 28, not on screen
+	if picked != 27 {
+		t.Errorf("hotkey for a hidden option picked %d, want 27", picked)
+	}
+}
+
+func TestSearchResultsTakeFocus(t *testing.T) {
+	h := newHarness(t, media.ProtoHalfBlock)
+	results := h.app.ix.All[:3]
+	for _, tc := range []struct {
+		name  string
+		width int
+		setup func()
+	}{
+		{"from reading pane", 160, func() { h.key("enter") }},
+		{"from sidebar", 160, func() { h.app.focus = paneSide }},
+		{"narrow, thread pushed", 80, func() { h.key("enter") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h.size(tc.width, 40)
+			h.key("1") // timeline, list focused
+			tc.setup()
+			if h.app.focus == paneList {
+				t.Fatalf("setup left focus on the list")
+			}
+			h.app.Update(searchMsg{query: "hello", twts: results})
+			if h.app.view.kind != vSearch {
+				t.Fatalf("view = %v, want search", h.app.view.kind)
+			}
+			if h.app.focus != paneList || h.app.pushed {
+				t.Fatalf("focus = %v, pushed = %v; want the results list focused", h.app.focus, h.app.pushed)
+			}
+		})
+	}
+}
+
+func TestProfileHint(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(200, 48)
+	hint := func() bool { return strings.Contains(ansi.Strip(h.app.hints()), "p profile") }
+	// Someone else's twt on the timeline: the hint shows, and p opens the profile.
+	if !hint() {
+		t.Fatalf("no profile hint on someone else's twt: %q", ansi.Strip(h.app.hints()))
+	}
+	h.key("p")
+	if h.app.view.kind != vFeed {
+		t.Fatalf("p didn't open the profile (view %v)", h.app.view.kind)
+	}
+	// Already on that profile: no hint.
+	if hint() {
+		t.Errorf("profile hint shown on the author's own profile")
+	}
+	// Your own twt: no hint.
+	h.key("7", "down")
+	if hint() {
+		t.Errorf("profile hint shown on your own twt")
+	}
+}
+
+// More images on screen than one ensureMedia call may load must all load
+// over later calls, not stay "loading" forever.
+func TestEnsureMediaLoadsPastCap(t *testing.T) {
+	defer func(n int) { maxMediaLoads = n }(maxMediaLoads)
+	maxMediaLoads = 2
+	h := newHarness(t, media.ProtoHalfBlock)
+	h.size(120, 80)
+	_ = h.app.View()
+
+	var urls []string
+	seen := map[string]bool{}
+	for _, i := range h.app.list.visible() {
+		var tw *store.Twt
+		switch it := h.app.list.items[i].(type) {
+		case twtItem:
+			tw = it.t
+		case convItem:
+			tw = it.c.RootTwt
+			if tw == nil {
+				tw = it.c.Latest
+			}
+		}
+		if tw == nil {
+			continue
+		}
+		if u := avatarURL(h.app.ix.Feed(tw)); u != "" && !seen[u] {
+			seen[u] = true
+			urls = append(urls, u)
+		}
+	}
+	if len(urls) <= maxMediaLoads {
+		t.Fatalf("need more than %d avatars on screen, got %d", maxMediaLoads, len(urls))
+	}
+
+	// One call starts exactly the cap; settle drives the later calls.
+	msgs := runCmd(h.app.ensureMedia())
+	if len(msgs) != maxMediaLoads {
+		t.Fatalf("first call started %d loads, want %d", len(msgs), maxMediaLoads)
+	}
+	for _, msg := range msgs {
+		h.app.Update(msg)
+	}
+	h.settle()
+	for _, u := range urls {
+		if _, ok := h.app.media.Loaded(u); !ok {
+			t.Errorf("avatar %s never loaded", u)
+		}
+	}
+}
+
+// n on a selected profile starts a twt mentioning it; on a twt it doesn't.
+func TestNewTwtMentionsSelectedProfile(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	h.key("6") // feeds
+	var f *store.Feed
+	for i := 0; i < 20; i++ {
+		if p := h.app.listProfile(); p != nil && p.Kind == store.KindFollow {
+			f = p
+			break
+		}
+		h.key("down")
+	}
+	if f == nil {
+		t.Fatal("no followed feed in the feeds view")
+	}
+	composerOpen := func() *composer {
+		t.Helper()
+		c, ok := h.app.overlays[len(h.app.overlays)-1].(*composer)
+		if !ok {
+			t.Fatalf("n didn't open the composer")
+		}
+		return c
+	}
+	full := "@<" + f.DisplayNick() + " " + f.URL + ">"
+
+	h.key("n")
+	c := composerOpen()
+	if got := c.ta.Value(); got != "@"+f.DisplayNick()+" " {
+		t.Errorf("composer starts with %q, want %q", got, "@"+f.DisplayNick()+" ")
+	}
+	if got := c.finalText(h.app); !strings.Contains(got, full) {
+		t.Errorf("twt text %q lacks the mention %q", got, full)
+	}
+
+	// Typing, leaving and coming back keeps one mention, still in full.
+	for _, r := range "hi" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	h.key("esc", "n")
+	c = composerOpen()
+	if got := c.finalText(h.app); strings.Count(got, f.URL) != 1 || !strings.Contains(got, full+" hi") {
+		t.Errorf("reopened draft = %q, want one %q followed by the text", got, full)
+	}
+	h.key("esc")
+
+	// The same from the focused preview of the profile, where f applies
+	// to it too.
+	h.app.draft = ""
+	h.key("tab")
+	if !h.app.previewFocused() {
+		t.Fatalf("tab didn't focus the preview (focus %v)", h.app.focus)
+	}
+	if got := h.app.selectedFeed(); got == nil || got.URL != f.URL {
+		t.Errorf("selected feed in the focused preview = %v, want %s", got, f.URL)
+	}
+	h.key("n")
+	if got := composerOpen().ta.Value(); got != "@"+f.DisplayNick()+" " {
+		t.Errorf("n in the preview started with %q, want %q", got, "@"+f.DisplayNick()+" ")
+	}
+	h.key("esc")
+
+	// A twt selected: n just opens the draft.
+	h.app.draft = ""
+	h.key("1", "n")
+	if got := composerOpen().ta.Value(); got != "" {
+		t.Errorf("n on a twt started with %q, want nothing", got)
+	}
+}
+
+// The profile card's key hints are accented like the status bar's, and
+// offer a mention on other people's profiles.
+func TestProfileCardHints(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	var followed, own bool
+	for _, f := range h.app.ix.Feeds {
+		card := h.app.profileCard(f, 120, false)
+		mention := strings.Contains(ansi.Strip(card), h.app.keys.Keys(ActNew)+" mention")
+		switch f.Kind {
+		case store.KindFollow:
+			followed = true
+			for _, act := range []Action{ActFollow, ActNew} {
+				if want := h.app.st.key.Render(h.app.keys.Keys(act)); !strings.Contains(card, want) {
+					t.Errorf("card for %s lacks the accented key %q:\n%q", f.URL, want, card)
+				}
+			}
+			if !mention {
+				t.Errorf("card for %s lacks the mention hint:\n%s", f.URL, ansi.Strip(card))
+			}
+		case store.KindOwn:
+			own = true
+			if mention {
+				t.Errorf("your own card offers a mention:\n%s", ansi.Strip(card))
+			}
+		}
+	}
+	if !followed || !own {
+		t.Fatalf("fixtures lack a followed feed (%v) or your own (%v)", followed, own)
+	}
+}

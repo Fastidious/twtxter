@@ -1,0 +1,227 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+// SetPublish updates the [publish] hook and timeout in the config file at
+// path. The file is edited line by line, so comments, ordering and every
+// other setting stay exactly as they were. The result is verified by
+// parsing it before it replaces the original (atomically).
+func SetPublish(path, hook string, timeout time.Duration) error {
+	return edit(path, func(lines []string) []string {
+		lines = setKey(lines, "publish", "hook", tomlString(hook))
+		return setKey(lines, "publish", "timeout", tomlString(FormatDuration(timeout)))
+	}, func(c *Config) bool {
+		return c.Publish.Hook == hook && c.Publish.Timeout.Duration == timeout
+	})
+}
+
+// SetMeURL updates [me] url in place.
+func SetMeURL(path, url string) error {
+	return edit(path, func(lines []string) []string {
+		return setKey(lines, "me", "url", tomlString(url))
+	}, func(c *Config) bool { return c.Me.URL == url })
+}
+
+// SetTimeline updates [ui] timeline ("chronological" or "grouped") in place.
+func SetTimeline(path, mode string) error {
+	return edit(path, func(lines []string) []string {
+		return setKey(lines, "ui", "timeline", strconv.Quote(mode))
+	}, func(c *Config) bool { return c.UI.Timeline == mode })
+}
+
+// SetThreadView updates [ui] thread_view ("tree" or "flat") in place.
+func SetThreadView(path, mode string) error {
+	return edit(path, func(lines []string) []string {
+		return setKey(lines, "ui", "thread_view", strconv.Quote(mode))
+	}, func(c *Config) bool { return c.UI.ThreadView == mode })
+}
+
+// edit applies change to the file's lines, verifies the result parses and
+// passes ok, then replaces the file atomically.
+func edit(path string, change func([]string) []string, ok func(*Config) bool) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	out := strings.Join(change(strings.Split(string(b), "\n")), "\n")
+	check := Default()
+	if err := toml.Unmarshal([]byte(out), check); err != nil {
+		return fmt.Errorf("updating %s would break it: %w", path, err)
+	}
+	if !ok(check) {
+		return errors.New("updating the config file failed verification")
+	}
+	return writeAtomic(path, []byte(out))
+}
+
+// FormatDuration writes durations the way people do in the config: "60s",
+// "2m", "90m", "1h" rather than Go's "1m0s".
+func FormatDuration(d time.Duration) string {
+	switch {
+	case d%time.Hour == 0 && d >= time.Hour:
+		return fmt.Sprintf("%dh", d/time.Hour)
+	case d%time.Minute == 0 && d >= 2*time.Minute:
+		return fmt.Sprintf("%dm", d/time.Minute)
+	case d%time.Second == 0 && d < 2*time.Minute:
+		return fmt.Sprintf("%ds", d/time.Second)
+	}
+	return d.String()
+}
+
+var tableRe = regexp.MustCompile(`^\s*\[`)
+
+// setKey sets key = value inside [table], replacing an existing assignment
+// (including multi-line string values) and keeping its trailing comment, or
+// adding it after the table header; the table is appended when missing.
+func setKey(lines []string, table, key, value string) []string {
+	header := regexp.MustCompile(`^\s*\[\s*` + regexp.QuoteMeta(table) + `\s*\]\s*(#.*)?$`)
+	keyRe := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(key) + `\s*=(.*)$`)
+	assign := key + " = " + value
+
+	start := -1
+	for i, l := range lines {
+		if header.MatchString(l) {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		// Append the table, keeping a single trailing newline.
+		for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+			lines = lines[:len(lines)-1]
+		}
+		return append(lines, "", "["+table+"]", assign, "")
+	}
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		if tableRe.MatchString(lines[i]) {
+			end = i
+			break
+		}
+	}
+	for i := start + 1; i < end; i++ {
+		m := keyRe.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		last := i
+		v := strings.TrimSpace(m[1])
+		for _, delim := range []string{`"""`, `'''`} {
+			if strings.HasPrefix(v, delim) && strings.Count(v, delim) == 1 {
+				// A multi-line string: drop lines up to its closing delimiter.
+				for j := i + 1; j < end; j++ {
+					if strings.Contains(lines[j], delim) {
+						last = j
+						break
+					}
+				}
+			}
+		}
+		line := assign
+		if last == i {
+			line += trailingComment(m[1])
+		}
+		out := append([]string{}, lines[:i]...)
+		out = append(out, line)
+		return append(out, lines[last+1:]...)
+	}
+	out := append([]string{}, lines[:start+1]...)
+	out = append(out, assign)
+	return append(out, lines[start+1:]...)
+}
+
+// trailingComment returns the comment after a single-line value, with the
+// spacing before it (` # chronological | grouped`), or "". A '#' only starts
+// the comment once the text before it is a complete value, so a '#' inside
+// a string doesn't count.
+func trailingComment(v string) string {
+	for i := 0; i < len(v); i++ {
+		if v[i] != '#' {
+			continue
+		}
+		var m map[string]any
+		if toml.Unmarshal([]byte("k = "+v[:i]), &m) != nil {
+			continue
+		}
+		j := i
+		for j > 0 && (v[j-1] == ' ' || v[j-1] == '\t') {
+			j--
+		}
+		return v[j:]
+	}
+	return ""
+}
+
+// tomlString renders s as a TOML string: a literal string when possible
+// (no escaping, which suits shell commands full of $ and quotes), otherwise
+// a basic string with escapes.
+func tomlString(s string) string {
+	literal := !strings.ContainsAny(s, "'\n\r")
+	for _, r := range s {
+		if unicode.IsControl(r) && r != '\t' {
+			literal = false
+		}
+	}
+	if literal {
+		return "'" + s + "'"
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if unicode.IsControl(r) {
+				fmt.Fprintf(&b, `\u%04X`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func writeAtomic(path string, data []byte) error {
+	mode := os.FileMode(0o644)
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config.toml.tmp*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}

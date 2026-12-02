@@ -1,0 +1,588 @@
+// Package store persists feeds, twts and user state in SQLite.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"twtxter/internal/twtxt"
+)
+
+// FeedKind distinguishes the user's own feed, followed feeds and "peek"
+// feeds fetched only for discovery, mentions and thread gap-filling.
+type FeedKind string
+
+const (
+	KindOwn    FeedKind = "own"
+	KindFollow FeedKind = "follow"
+	KindPeek   FeedKind = "peek"
+)
+
+// Feed is a known feed and its fetch state.
+type Feed struct {
+	ID              int64
+	URL             string
+	Kind            FeedKind
+	Nick            string // local nick (from your "# follow" line)
+	MetaNick        string // the feed's own "# nick"
+	HashURL         string
+	Meta            twtxt.Metadata
+	ETag            string
+	LastModified    string
+	LastFetch       time.Time
+	LastOK          time.Time
+	Status          int
+	Error           string
+	NextFetch       time.Time
+	Failures        int
+	PendingRedirect string
+	NickChange      string // MetaNick differs from Nick and the user hasn't decided yet
+	TwtCount        int
+	LastTwt         time.Time
+	Unread          int
+}
+
+// DisplayNick is the best name to show for the feed.
+func (f *Feed) DisplayNick() string {
+	switch {
+	case f.Nick != "":
+		return f.Nick
+	case f.MetaNick != "":
+		return f.MetaNick
+	}
+	return HostNick(f.URL)
+}
+
+// HostNick derives a nick from a URL's host, e.g. "example.com".
+func HostNick(u string) string {
+	if i := strings.Index(u, "://"); i >= 0 {
+		u = u[i+3:]
+	}
+	if i := strings.IndexAny(u, "/:"); i >= 0 {
+		u = u[:i]
+	}
+	return u
+}
+
+// Twt is a stored twt joined with its feed and user state.
+type Twt struct {
+	ID          int64
+	FeedID      int64
+	Hash        string
+	HashVersion int
+	Created     time.Time // original offset preserved
+	TSRaw       string
+	Text        string
+	Subject     string // subject hash, if any
+	Present     bool
+	Archived    bool
+	FirstSeen   time.Time
+
+	FeedURL  string
+	FeedKind FeedKind
+	Nick     string
+	Read     bool
+	Marked   bool // bookmarked
+}
+
+// Store wraps the SQLite database.
+type Store struct {
+	db *sql.DB
+}
+
+// Open opens (creating and migrating) the database at path. Use ":memory:"
+// for tests.
+func Open(path string) (*Store, error) {
+	dsn := path
+	if path != ":memory:" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, err
+		}
+		dsn = "file:" + path
+	}
+	dsn += "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // one writer; keeps SQLite simple and BUSY-free
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+var migrations = []string{
+	`CREATE TABLE feeds (
+		id INTEGER PRIMARY KEY,
+		url TEXT NOT NULL UNIQUE,
+		kind TEXT NOT NULL,
+		nick TEXT NOT NULL DEFAULT '',
+		meta_nick TEXT NOT NULL DEFAULT '',
+		hash_url TEXT NOT NULL DEFAULT '',
+		meta TEXT NOT NULL DEFAULT '[]',
+		etag TEXT NOT NULL DEFAULT '',
+		last_modified TEXT NOT NULL DEFAULT '',
+		last_fetch INTEGER NOT NULL DEFAULT 0,
+		last_ok INTEGER NOT NULL DEFAULT 0,
+		status INTEGER NOT NULL DEFAULT 0,
+		error TEXT NOT NULL DEFAULT '',
+		next_fetch INTEGER NOT NULL DEFAULT 0,
+		failures INTEGER NOT NULL DEFAULT 0,
+		pending_redirect TEXT NOT NULL DEFAULT '',
+		nick_change TEXT NOT NULL DEFAULT '',
+		nick_ack TEXT NOT NULL DEFAULT ''
+	);
+	CREATE TABLE twts (
+		id INTEGER PRIMARY KEY,
+		feed_id INTEGER NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
+		hash TEXT NOT NULL,
+		hash_version INTEGER NOT NULL,
+		created INTEGER NOT NULL,
+		ts_raw TEXT NOT NULL,
+		text TEXT NOT NULL,
+		subject TEXT NOT NULL DEFAULT '',
+		present INTEGER NOT NULL DEFAULT 1,
+		archived INTEGER NOT NULL DEFAULT 0,
+		first_seen INTEGER NOT NULL,
+		UNIQUE(feed_id, hash)
+	);
+	CREATE INDEX twts_hash ON twts(hash);
+	CREATE INDEX twts_subject ON twts(subject) WHERE subject != '';
+	CREATE INDEX twts_created ON twts(created);
+	CREATE TABLE mentions (
+		twt_id INTEGER NOT NULL REFERENCES twts(id) ON DELETE CASCADE,
+		target TEXT NOT NULL,
+		PRIMARY KEY (twt_id, target)
+	);
+	CREATE INDEX mentions_target ON mentions(target);
+	CREATE TABLE read_state (hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
+	CREATE TABLE bookmarks (hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
+	CREATE TABLE mutes (kind TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (kind, value));
+	CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+	CREATE VIRTUAL TABLE twts_fts USING fts5(text, content='twts', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+	CREATE TRIGGER twts_ai AFTER INSERT ON twts BEGIN
+		INSERT INTO twts_fts(rowid, text) VALUES (new.id, new.text);
+	END;
+	CREATE TRIGGER twts_ad AFTER DELETE ON twts BEGIN
+		INSERT INTO twts_fts(twts_fts, rowid, text) VALUES ('delete', old.id, old.text);
+	END;
+	CREATE TRIGGER twts_au AFTER UPDATE OF text ON twts BEGIN
+		INSERT INTO twts_fts(twts_fts, rowid, text) VALUES ('delete', old.id, old.text);
+		INSERT INTO twts_fts(rowid, text) VALUES (new.id, new.text);
+	END;`,
+}
+
+func (s *Store) migrate() error {
+	var v int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	for i := v; i < len(migrations); i++ {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func unix(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
+}
+
+func fromUnix(n int64) time.Time {
+	if n == 0 {
+		return time.Time{}
+	}
+	return time.Unix(n, 0)
+}
+
+const feedCols = `f.id, f.url, f.kind, f.nick, f.meta_nick, f.hash_url, f.meta, f.etag, f.last_modified,
+	f.last_fetch, f.last_ok, f.status, f.error, f.next_fetch, f.failures, f.pending_redirect, f.nick_change`
+
+func scanFeed(sc interface{ Scan(...any) error }, extra ...any) (*Feed, error) {
+	var f Feed
+	var meta string
+	var lastFetch, lastOK, next int64
+	dest := []any{&f.ID, &f.URL, &f.Kind, &f.Nick, &f.MetaNick, &f.HashURL, &meta, &f.ETag, &f.LastModified,
+		&lastFetch, &lastOK, &f.Status, &f.Error, &next, &f.Failures, &f.PendingRedirect, &f.NickChange}
+	if err := sc.Scan(append(dest, extra...)...); err != nil {
+		return nil, err
+	}
+	var fields []twtxt.Field
+	_ = json.Unmarshal([]byte(meta), &fields)
+	f.Meta = twtxt.Metadata{Fields: fields}
+	f.LastFetch, f.LastOK, f.NextFetch = fromUnix(lastFetch), fromUnix(lastOK), fromUnix(next)
+	return &f, nil
+}
+
+// UpsertFeed ensures a feed row exists with the given kind and local nick.
+// A feed never downgrades from follow/own to peek.
+func (s *Store) UpsertFeed(url string, kind FeedKind, nick string) (*Feed, error) {
+	_, err := s.db.Exec(`INSERT INTO feeds(url, kind, nick) VALUES (?, ?, ?)
+		ON CONFLICT(url) DO UPDATE SET
+			kind = CASE WHEN excluded.kind = 'peek' AND feeds.kind != 'peek' THEN feeds.kind ELSE excluded.kind END,
+			nick = CASE WHEN excluded.nick != '' THEN excluded.nick ELSE feeds.nick END`, url, kind, nick)
+	if err != nil {
+		return nil, err
+	}
+	return s.FeedByURL(url)
+}
+
+// SetFeedKind changes a feed's kind (e.g. follow -> peek on unfollow).
+func (s *Store) SetFeedKind(id int64, kind FeedKind) error {
+	_, err := s.db.Exec(`UPDATE feeds SET kind = ? WHERE id = ?`, kind, id)
+	return err
+}
+
+// SetFeedNick sets the local nick and clears a pending nick-change prompt.
+func (s *Store) SetFeedNick(id int64, nick string) error {
+	_, err := s.db.Exec(`UPDATE feeds SET nick = ?, nick_change = '', nick_ack = meta_nick WHERE id = ?`, nick, id)
+	return err
+}
+
+// DismissNickChange records that the user declined the nick change.
+func (s *Store) DismissNickChange(id int64) error {
+	_, err := s.db.Exec(`UPDATE feeds SET nick_change = '', nick_ack = meta_nick WHERE id = ?`, id)
+	return err
+}
+
+// ClearRedirect drops a pending redirect prompt.
+func (s *Store) ClearRedirect(id int64) error {
+	_, err := s.db.Exec(`UPDATE feeds SET pending_redirect = '' WHERE id = ?`, id)
+	return err
+}
+
+// ChangeFeedURL moves a feed to a new URL (after the user accepted a
+// redirect). If the new URL already exists, the old row is merged away.
+func (s *Store) ChangeFeedURL(id int64, newURL string) error {
+	if existing, err := s.FeedByURL(newURL); err == nil && existing.ID != id {
+		_, err := s.db.Exec(`DELETE FROM feeds WHERE id = ?`, id)
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE feeds SET url = ?, pending_redirect = '', etag = '', last_modified = '', next_fetch = 0 WHERE id = ?`, newURL, id)
+	return err
+}
+
+// DeleteFeed removes a feed and its twts.
+func (s *Store) DeleteFeed(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM feeds WHERE id = ?`, id)
+	return err
+}
+
+// FeedByURL returns a feed by its fetch URL.
+func (s *Store) FeedByURL(url string) (*Feed, error) {
+	return scanFeed(s.db.QueryRow(`SELECT `+feedCols+` FROM feeds f WHERE f.url = ?`, url))
+}
+
+// FeedByID returns a feed by ID.
+func (s *Store) FeedByID(id int64) (*Feed, error) {
+	return scanFeed(s.db.QueryRow(`SELECT `+feedCols+` FROM feeds f WHERE f.id = ?`, id))
+}
+
+// Feeds lists feeds of the given kinds with twt and unread counts.
+func (s *Store) Feeds(kinds ...FeedKind) ([]*Feed, error) {
+	q := `SELECT ` + feedCols + `,
+		(SELECT COUNT(*) FROM twts t WHERE t.feed_id = f.id AND t.present = 1),
+		(SELECT COALESCE(MAX(created), 0) FROM twts t WHERE t.feed_id = f.id),
+		(SELECT COUNT(*) FROM twts t WHERE t.feed_id = f.id AND t.present = 1
+			AND NOT EXISTS (SELECT 1 FROM read_state r WHERE r.hash = t.hash))
+		FROM feeds f`
+	var args []any
+	if len(kinds) > 0 {
+		q += ` WHERE f.kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `)`
+		for _, k := range kinds {
+			args = append(args, k)
+		}
+	}
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Feed
+	for rows.Next() {
+		var last int64
+		var count, unread int
+		f, err := scanFeed(rows, &count, &last, &unread)
+		if err != nil {
+			return nil, err
+		}
+		f.TwtCount, f.LastTwt, f.Unread = count, fromUnix(last), unread
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// DueFeeds returns feeds of kinds whose next fetch time has passed.
+func (s *Store) DueFeeds(now time.Time, kinds ...FeedKind) ([]*Feed, error) {
+	all, err := s.Feeds(kinds...)
+	if err != nil {
+		return nil, err
+	}
+	var due []*Feed
+	for _, f := range all {
+		if !f.NextFetch.After(now) {
+			due = append(due, f)
+		}
+	}
+	return due, nil
+}
+
+// FetchState is the outcome of one fetch, recorded on the feed row.
+type FetchState struct {
+	Status          int
+	Error           string
+	ETag            string
+	LastModified    string
+	NextFetch       time.Time
+	Failures        int
+	PendingRedirect string
+	OK              bool
+}
+
+// RecordFetch stores fetch metadata (without twt changes).
+func (s *Store) RecordFetch(id int64, st FetchState) error {
+	now := time.Now()
+	_, err := s.db.Exec(`UPDATE feeds SET status = ?, error = ?, etag = CASE WHEN ? != '' THEN ? ELSE etag END,
+		last_modified = CASE WHEN ? != '' THEN ? ELSE last_modified END, next_fetch = ?, failures = ?,
+		pending_redirect = CASE WHEN ? != '' THEN ? ELSE pending_redirect END,
+		last_fetch = ?, last_ok = CASE WHEN ? THEN ? ELSE last_ok END WHERE id = ?`,
+		st.Status, st.Error, st.ETag, st.ETag, st.LastModified, st.LastModified, unix(st.NextFetch), st.Failures,
+		st.PendingRedirect, st.PendingRedirect, unix(now), st.OK, unix(now), id)
+	return err
+}
+
+// ScheduleNow makes feeds due immediately (manual refresh).
+func (s *Store) ScheduleNow(kinds ...FeedKind) error {
+	q := `UPDATE feeds SET next_fetch = 0`
+	var args []any
+	if len(kinds) > 0 {
+		q += ` WHERE kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `)`
+		for _, k := range kinds {
+			args = append(args, k)
+		}
+	}
+	_, err := s.db.Exec(q, args...)
+	return err
+}
+
+// IncomingTwt is a parsed twt with its computed hash, ready to store.
+type IncomingTwt struct {
+	twtxt.Twt
+	Hash        string
+	HashVersion int
+	Subject     string
+	Mentions    []string // mentioned feed URLs (normalized)
+}
+
+// UpdateResult summarizes a feed content update.
+type UpdateResult struct {
+	New []int64 // IDs of newly seen twts
+}
+
+// ApplyFeed replaces the feed's metadata and twt set with a freshly parsed
+// version. With archive set, twts are added from an archive feed: nothing is
+// marked absent and they are flagged archived.
+func (s *Store) ApplyFeed(ctx context.Context, feedID int64, meta twtxt.Metadata, hashURL string, twts []IncomingTwt, archive bool) (UpdateResult, error) {
+	var res UpdateResult
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return res, err
+	}
+	defer tx.Rollback()
+
+	if !archive {
+		metaJSON, _ := json.Marshal(meta.Fields)
+		metaNick := meta.Nick()
+		if _, err := tx.Exec(`UPDATE feeds SET meta = ?, hash_url = ?, meta_nick = ?,
+			nick_change = CASE
+				WHEN ? != '' AND nick != '' AND ? != nick AND ? != nick_ack THEN ?
+				ELSE nick_change END
+			WHERE id = ?`, string(metaJSON), hashURL, metaNick, metaNick, metaNick, metaNick, metaNick, feedID); err != nil {
+			return res, err
+		}
+		if _, err := tx.Exec(`UPDATE twts SET present = 0 WHERE feed_id = ? AND archived = 0`, feedID); err != nil {
+			return res, err
+		}
+	}
+	ins, err := tx.Prepare(`INSERT OR IGNORE INTO twts(feed_id, hash, hash_version, created, ts_raw, text, subject, present, archived, first_seen)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`)
+	if err != nil {
+		return res, err
+	}
+	defer ins.Close()
+	upd, err := tx.Prepare(`UPDATE twts SET present = 1 WHERE feed_id = ? AND hash = ?`)
+	if err != nil {
+		return res, err
+	}
+	defer upd.Close()
+	men, err := tx.Prepare(`INSERT OR IGNORE INTO mentions(twt_id, target) VALUES (?, ?)`)
+	if err != nil {
+		return res, err
+	}
+	defer men.Close()
+
+	now := unix(time.Now())
+	for _, t := range twts {
+		r, err := ins.Exec(feedID, t.Hash, t.HashVersion, t.Created.Unix(), t.TSRaw, t.Text, t.Subject, archive, now)
+		if err != nil {
+			return res, err
+		}
+		if n, _ := r.RowsAffected(); n == 1 {
+			id, _ := r.LastInsertId()
+			res.New = append(res.New, id)
+			for _, m := range t.Mentions {
+				if _, err := men.Exec(id, m); err != nil {
+					return res, err
+				}
+			}
+		} else if !archive {
+			if _, err := upd.Exec(feedID, t.Hash); err != nil {
+				return res, err
+			}
+		}
+	}
+	return res, tx.Commit()
+}
+
+// MarkAllRead marks the given twts read (by hash) without touching others.
+func (s *Store) MarkRead(hashes ...string) error {
+	if len(hashes) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	st, err := tx.Prepare(`INSERT OR IGNORE INTO read_state(hash, at) VALUES (?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	now := unix(time.Now())
+	for _, h := range hashes {
+		if _, err := st.Exec(h, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// MarkUnread clears the read state of a twt.
+func (s *Store) MarkUnread(hash string) error {
+	_, err := s.db.Exec(`DELETE FROM read_state WHERE hash = ?`, hash)
+	return err
+}
+
+// MarkAllRead marks every present twt of the given kinds read.
+func (s *Store) MarkAllRead(kinds ...FeedKind) error {
+	if len(kinds) == 0 {
+		kinds = []FeedKind{KindOwn, KindFollow, KindPeek}
+	}
+	q := `INSERT OR IGNORE INTO read_state(hash, at) SELECT t.hash, ? FROM twts t JOIN feeds f ON f.id = t.feed_id
+		WHERE f.kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `)`
+	args := []any{unix(time.Now())}
+	for _, k := range kinds {
+		args = append(args, k)
+	}
+	_, err := s.db.Exec(q, args...)
+	return err
+}
+
+// ToggleBookmark flips the bookmark on a twt and returns the new state.
+func (s *Store) ToggleBookmark(hash string) (bool, error) {
+	r, err := s.db.Exec(`DELETE FROM bookmarks WHERE hash = ?`, hash)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := r.RowsAffected(); n > 0 {
+		return false, nil
+	}
+	_, err = s.db.Exec(`INSERT INTO bookmarks(hash, at) VALUES (?, ?)`, hash, unix(time.Now()))
+	return err == nil, err
+}
+
+// Mute kinds.
+const (
+	MuteFeed   = "feed"
+	MuteThread = "thread"
+)
+
+// SetMute adds or removes a mute.
+func (s *Store) SetMute(kind, value string, on bool) error {
+	var err error
+	if on {
+		_, err = s.db.Exec(`INSERT OR IGNORE INTO mutes(kind, value) VALUES (?, ?)`, kind, value)
+	} else {
+		_, err = s.db.Exec(`DELETE FROM mutes WHERE kind = ? AND value = ?`, kind, value)
+	}
+	return err
+}
+
+// Mutes returns all mutes as kind -> set of values.
+func (s *Store) Mutes() (map[string]map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT kind, value FROM mutes`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[string]bool{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		if out[k] == nil {
+			out[k] = map[string]bool{}
+		}
+		out[k][v] = true
+	}
+	return out, rows.Err()
+}
+
+// Get reads a kv value.
+func (s *Store) Get(key string) string {
+	var v string
+	_ = s.db.QueryRow(`SELECT value FROM kv WHERE key = ?`, key).Scan(&v)
+	return v
+}
+
+// Set writes a kv value.
+func (s *Store) Set(key, value string) error {
+	_, err := s.db.Exec(`INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+// ErrNotFound is returned when a lookup finds nothing.
+var ErrNotFound = errors.New("not found")

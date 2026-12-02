@@ -1,0 +1,461 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"twtxter/internal/core"
+	"twtxter/internal/store"
+	"twtxter/internal/twtxt"
+)
+
+const maxIndent = 4 // tree levels before deeper replies collapse into a zoom row
+
+type trowKind int
+
+const (
+	rowTwt trowKind = iota
+	rowMissing
+	rowFolded
+	rowDeeper
+)
+
+// trow is one selectable row of the thread pane.
+type trow struct {
+	kind   trowKind
+	node   *core.Node
+	rails  string // guide rails for the first line
+	cont   string // guide rails for following lines
+	hidden int    // replies hidden behind a fold / depth limit
+	quote  string // flat mode: "re: …" context
+	rel    int    // depth relative to the displayed root
+}
+
+// threadPane shows the conversation around the selected twt.
+type threadPane struct {
+	root   string   // conversation root hash
+	zoom   []string // zoom stack (hashes); the last is the displayed root
+	folded map[string]bool
+	flat   bool
+	cursor int
+	offset int
+	rows   []trow
+	th     *core.Thread
+	focus  string // hash to highlight / keep the cursor on
+	ranges []struct{ idx, y0, y1 int }
+}
+
+func newThreadPane(flat bool) *threadPane {
+	return &threadPane{folded: map[string]bool{}, flat: flat}
+}
+
+// show switches to the conversation of t (keeping state if it's the same).
+func (p *threadPane) show(ix *core.Index, t *store.Twt) {
+	if t == nil {
+		p.root, p.th, p.rows, p.zoom = "", nil, nil, nil
+		return
+	}
+	root := ix.RootOf(t)
+	if root != p.root {
+		p.root = root
+		p.zoom = nil
+		p.folded = map[string]bool{}
+		p.offset = 0
+	}
+	p.focus = t.Hash
+	p.rebuild(ix)
+	p.cursorTo(t.Hash)
+}
+
+func (p *threadPane) displayRoot() string {
+	if len(p.zoom) > 0 {
+		return p.zoom[len(p.zoom)-1]
+	}
+	return p.root
+}
+
+func (p *threadPane) rebuild(ix *core.Index) {
+	if p.root == "" {
+		p.rows = nil
+		return
+	}
+	p.th = ix.Thread(p.root)
+	start := p.th.Root
+	if r := p.displayRoot(); r != p.root {
+		if n := p.th.Find(r); n != nil {
+			start = n
+		} else {
+			p.zoom = nil
+		}
+	}
+	p.rows = p.rows[:0]
+	if p.flat {
+		p.buildFlat(ix, start)
+	} else {
+		p.buildTree(start, "", "", 0, true)
+	}
+	if p.cursor >= len(p.rows) {
+		p.cursor = max(len(p.rows)-1, 0)
+	}
+}
+
+func (p *threadPane) buildTree(n *core.Node, rails, cont string, depth int, isRoot bool) {
+	kind := rowTwt
+	if n.Twt == nil {
+		kind = rowMissing
+	}
+	p.rows = append(p.rows, trow{kind: kind, node: n, rails: rails, cont: cont, rel: depth})
+	if len(n.Children) == 0 {
+		return
+	}
+	if p.folded[n.Hash] {
+		p.rows = append(p.rows, trow{kind: rowFolded, node: n, rails: cont + "╰ ", cont: cont + "  ", hidden: subtreeSize(n)})
+		return
+	}
+	if depth >= maxIndent {
+		p.rows = append(p.rows, trow{kind: rowDeeper, node: n, rails: cont + "╰ ", cont: cont + "  ", hidden: subtreeSize(n)})
+		return
+	}
+	for i, c := range n.Children {
+		last := i == len(n.Children)-1
+		branch, next := "├─ ", "│  "
+		if last {
+			branch, next = "╰─ ", "   "
+		}
+		p.buildTree(c, cont+branch, cont+next, depth+1, false)
+	}
+}
+
+func subtreeSize(n *core.Node) int {
+	s := 0
+	for _, c := range n.Children {
+		s += 1 + subtreeSize(c)
+	}
+	return s
+}
+
+func (p *threadPane) buildFlat(ix *core.Index, start *core.Node) {
+	var nodes []*core.Node
+	var walk func(n *core.Node)
+	walk = func(n *core.Node) {
+		nodes = append(nodes, n)
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(start)
+	// chronological, missing twts last
+	sortNodes(nodes)
+	for _, n := range nodes {
+		r := trow{kind: rowTwt, node: n}
+		if n.Twt == nil {
+			r.kind = rowMissing
+		}
+		if n.Parent != nil && n.Parent != start && n.Parent.Twt != nil {
+			r.quote = n.Parent.Hash
+		}
+		p.rows = append(p.rows, r)
+	}
+}
+
+func sortNodes(ns []*core.Node) {
+	for i := 1; i < len(ns); i++ {
+		for j := i; j > 0 && less(ns[j], ns[j-1]); j-- {
+			ns[j], ns[j-1] = ns[j-1], ns[j]
+		}
+	}
+}
+
+func less(a, b *core.Node) bool {
+	if a.Twt == nil || b.Twt == nil {
+		return a.Twt != nil
+	}
+	return a.Twt.Created.Before(b.Twt.Created)
+}
+
+func (p *threadPane) cursorTo(hash string) {
+	for i, r := range p.rows {
+		if (r.kind == rowTwt || r.kind == rowMissing) && r.node.Hash == hash {
+			p.cursor = i
+			return
+		}
+	}
+}
+
+func (p *threadPane) selected() *trow {
+	if p.cursor < 0 || p.cursor >= len(p.rows) {
+		return nil
+	}
+	return &p.rows[p.cursor]
+}
+
+func (p *threadPane) selectedTwt() *store.Twt {
+	if r := p.selected(); r != nil && r.kind == rowTwt {
+		return r.node.Twt
+	}
+	return nil
+}
+
+func (p *threadPane) move(d int) {
+	p.cursor = min(max(p.cursor+d, 0), max(len(p.rows)-1, 0))
+}
+
+// enter zooms into the selected branch (or unfolds).
+func (p *threadPane) enter(ix *core.Index) bool {
+	r := p.selected()
+	if r == nil {
+		return false
+	}
+	switch r.kind {
+	case rowFolded:
+		delete(p.folded, r.node.Hash)
+		p.rebuild(ix)
+		return true
+	case rowDeeper:
+		p.zoom = append(p.zoom, r.node.Hash)
+		p.rebuild(ix)
+		p.cursor = 0
+		return true
+	case rowTwt, rowMissing:
+		if len(r.node.Children) > 0 && r.node.Hash != p.displayRoot() {
+			p.zoom = append(p.zoom, r.node.Hash)
+			p.rebuild(ix)
+			p.cursor = 0
+			return true
+		}
+	}
+	return false
+}
+
+// back zooms out one level. It returns false at the top.
+func (p *threadPane) back(ix *core.Index) bool {
+	if len(p.zoom) == 0 {
+		return false
+	}
+	from := p.zoom[len(p.zoom)-1]
+	p.zoom = p.zoom[:len(p.zoom)-1]
+	p.rebuild(ix)
+	p.cursorTo(from)
+	return true
+}
+
+// toggleFold folds/unfolds the selected node's replies.
+func (p *threadPane) toggleFold(ix *core.Index) {
+	r := p.selected()
+	if r == nil || len(r.node.Children) == 0 {
+		return
+	}
+	h := r.node.Hash
+	p.folded[h] = !p.folded[h]
+	p.rebuild(ix)
+	p.cursorTo(h)
+}
+
+// breadcrumbs renders "root › a › b" for the zoom stack.
+func (a *App) breadcrumbs(p *threadPane, width int) string {
+	if len(p.zoom) == 0 {
+		return ""
+	}
+	var parts []string
+	name := func(h string) string {
+		if t := a.ix.Lookup(h); t != nil {
+			if f := a.ix.Feed(t); f != nil {
+				return a.inlineName(f.DisplayNick(), t.FeedURL, a.st.author(t.FeedURL))
+			}
+			return t.Nick
+		}
+		return a.st.faint.Render("#" + h)
+	}
+	parts = append(parts, name(p.root))
+	for _, h := range p.zoom {
+		parts = append(parts, name(h))
+	}
+	s := strings.Join(parts, a.st.faint.Render(" › ")) + a.st.faint.Render("  (zoomed · "+a.keys.First(ActBack)+" out)")
+	return ansi.TruncateLeft(s, max(ansi.StringWidth(s)-width, 0), "…")
+}
+
+// renderThread draws the thread pane content.
+func (a *App) renderThread(p *threadPane, width, height int, focused bool) string {
+	if p.root == "" || p.th == nil {
+		return a.st.faint.Render("\n  Select a twt to see its conversation.")
+	}
+	var header []string
+	if bc := a.breadcrumbs(p, width-2); bc != "" {
+		header = append(header, " "+bc, a.st.faint.Render(strings.Repeat("─", width)))
+	}
+	if p.th.Root.Twt == nil && len(p.zoom) == 0 && len(p.th.MissingAuthors) > 0 {
+		header = append(header, a.st.faint.Render(ansi.Truncate(" ⋯ looking for the start of this conversation…", width, "…")))
+	}
+	avail := height - len(header)
+	draw := func(i int) string { return a.drawTrow(p, i, width, focused && i == p.cursor) }
+	// keep cursor visible
+	if p.offset > p.cursor {
+		p.offset = p.cursor
+	}
+	hs := map[int]int{}
+	h := func(i int) int {
+		if v, ok := hs[i]; ok {
+			return v
+		}
+		v := strings.Count(draw(i), "\n") + 1
+		hs[i] = v
+		return v
+	}
+	for {
+		total := 0
+		for i := p.offset; i <= p.cursor && i < len(p.rows); i++ {
+			total += h(i)
+		}
+		if total <= avail || p.offset >= p.cursor {
+			break
+		}
+		p.offset++
+	}
+	out := append([]string(nil), header...)
+	p.ranges = p.ranges[:0]
+	y := len(header)
+	for i := p.offset; i < len(p.rows) && y < height; i++ {
+		block := strings.Split(draw(i), "\n")
+		if y+len(block) > height {
+			block = block[:height-y]
+		}
+		p.ranges = append(p.ranges, struct{ idx, y0, y1 int }{i, y, y + len(block)})
+		out = append(out, block...)
+		y += len(block)
+	}
+	if p.th.Size <= 1 && len(p.th.Root.Children) == 0 && y < height-1 {
+		k := a.keys
+		hint := a.st.faint.Render("  No replies yet · ") + a.st.key.Render(k.First(ActReply)) + a.st.faint.Render(" to reply")
+		out = append(out, hint)
+	}
+	return strings.Join(out, "\n")
+}
+
+func (a *App) drawTrow(p *threadPane, i, width int, sel bool) string {
+	r := p.rows[i]
+	hashFocus := r.node != nil && r.node.Hash == p.focus
+	key := fmt.Sprintf("tr|%s|%d|%d|%t|%t|%s|%t", r.node.Hash, r.kind, width, sel, hashFocus, r.rails, p.flat)
+	if r.node.Twt != nil {
+		key += fmt.Sprintf("|%t|%t|%t", r.node.Twt.Read, r.node.Twt.Marked, a.raw[r.node.Twt.ID])
+	}
+	if s, ok := a.cache[key]; ok {
+		return s
+	}
+	st := a.st
+	railS := st.faint
+	g := "  "
+	if sel {
+		g = st.accent.Render("▌") + " "
+	} else if hashFocus {
+		g = st.accent.Render("┃") + " "
+	}
+	railW := ansi.StringWidth(r.rails)
+	avW := 0
+	if r.kind == rowTwt && a.avatarsOn() && width-gutterW-railW >= 44 {
+		avW = avatarCols + 1
+	}
+	cw := max(width-gutterW-railW-avW-1, 12)
+	var lines []string
+	switch r.kind {
+	case rowFolded:
+		lines = []string{st.muted.Render(fmt.Sprintf("▸ %d %s folded", r.hidden, plural(r.hidden, "reply", "replies")))}
+	case rowDeeper:
+		lines = []string{st.accent.Render(fmt.Sprintf("▸ %d deeper %s", r.hidden, plural(r.hidden, "reply", "replies"))) + st.faint.Render(" ("+a.keys.First(ActOpen)+" to zoom in)")}
+	case rowMissing:
+		lines = []string{st.faint.Render("⋯ twt #" + r.node.Hash + " isn't in any feed you know")}
+	default:
+		t := r.node.Twt
+		f := a.ix.Feed(t)
+		nick := t.Nick
+		if f != nil {
+			nick = f.DisplayNick()
+		}
+		ts := a.timeLabel(t.Created)
+		if sel {
+			ts = absTime(t.Created)
+		}
+		suffix := st.faint.Render("· " + ts)
+		if r.node.Depth > maxIndent || len(p.zoom) > 0 && r.node.Depth > 0 {
+			suffix += " " + st.faint.Render(fmt.Sprintf("┇depth %d", r.node.Depth))
+		}
+		if !t.Present && !t.Archived {
+			suffix += " " + st.warn.Render("· deleted")
+		}
+		if t.FeedKind == store.KindPeek {
+			suffix += " " + st.faint.Render("· not followed")
+		}
+		var right []string
+		if t.Marked {
+			right = append(right, st.accent.Render("★"))
+		}
+		if !t.Read {
+			right = append(right, st.unread.Render("●"))
+		}
+		rs := strings.Join(right, " ")
+		left := a.nameHeader(nick, t.FeedURL, st.author(t.FeedURL), suffix, cw-ansi.StringWidth(rs)-1)
+		lines = append(lines, headerLine(left, rs, cw))
+		if r.quote != "" {
+			if pt := a.ix.Lookup(r.quote); pt != nil {
+				pn := pt.Nick
+				if pf := a.ix.Feed(pt); pf != nil {
+					pn = pf.DisplayNick()
+				}
+				q := st.faint.Render("↳ re: ") + a.inlineName(pn, pt.FeedURL, st.author(pt.FeedURL).Faint(true)) + st.faint.Render(" · "+twtxt.PlainText(a.ix.Doc(pt).Tokens, a.ix.NickFor))
+				lines = append(lines, ansi.Truncate(q, cw, "…"))
+			}
+		}
+		body := a.renderBody(t, bodyOpts{width: cw, raw: a.raw[t.ID], media: a.cfg.Images.InlineMedia, maxImg: 14, maxImgW: 72})
+		lines = append(lines, body.lines...)
+	}
+	// The avatar sits left of the text; below it, the rail to this twt's
+	// replies continues so the tree stays connected.
+	var av []string
+	if avW > 0 {
+		av = strings.Split(a.avatar(r.node.Twt.FeedURL, a.ix.Feed(r.node.Twt), avatarCols, avatarRows), "\n")
+	}
+	hasKids := len(r.node.Children) > 0 && !p.folded[r.node.Hash] && !p.flat && r.rel < maxIndent
+	var out []string
+	for j, l := range lines {
+		rails := r.cont
+		if j == 0 {
+			rails = r.rails
+		}
+		lead := ""
+		switch {
+		case avW == 0:
+		case j < len(av):
+			lead = pad(av[j], avatarCols) + " "
+		case hasKids:
+			lead = railS.Render("│") + strings.Repeat(" ", avW-1)
+		default:
+			lead = strings.Repeat(" ", avW)
+		}
+		line := pad(g+railS.Render(rails)+lead+l, width)
+		if sel {
+			line = withBackground(line, st.selBg, width)
+		}
+		out = append(out, line)
+	}
+	// spacing line carrying the rails down
+	if r.kind == rowTwt || r.kind == rowMissing {
+		spacer := r.cont
+		if len(r.node.Children) > 0 && !p.folded[r.node.Hash] && !p.flat && r.rel < maxIndent {
+			spacer += "│"
+		}
+		out = append(out, pad("  "+railS.Render(spacer), width))
+	}
+	s := strings.Join(out, "\n")
+	a.cache[key] = s
+	return s
+}
+
+func (p *threadPane) hit(y int) (int, bool) {
+	for _, r := range p.ranges {
+		if y >= r.y0 && y < r.y1 {
+			return r.idx, true
+		}
+	}
+	return 0, false
+}

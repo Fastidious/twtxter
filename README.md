@@ -1,0 +1,259 @@
+# twtxter
+
+A terminal client for [twtxt](https://twtxt.dev), the decentralised
+microblog made of plain text files. It is built with Bubble Tea v2.
+
+```
+╭─ twtxter ─────────╮╭─ Timeline ───── 12 unread ─╮╭─ Thread #myzxbwxktuvs ──────────────── 4 twts · tree ─╮
+│▌ ◉ Timeline    12 ││▌ ▀▀▀▀ prologic     ↲ 4 3m ●││▌ ▀▀▀▀ prologic 3h                                      │
+│  @ Mentions     2 ││▌ ▀▀▀▀ Anyone tried the new ││▌ ▀▀▀▀ Anyone tried the new Twt Hash v2 epoch yet?      │
+│  ⇄ Threads        ││▌      hash v2 epoch yet?…  ││       Works great here.                               │
+│  ★ Bookmarks      ││                            ││  │                                                    │
+│  ✦ Discover       ││  ▀▀▀▀ movq re prologic 12m ││  ├─ ▀▀▀▀ movq 2h                                      │
+│  ≡ Feeds          ││  ▀▀▀▀ Yes! jenny supports  ││  │  ▀▀▀▀ @prologic Yes! jenny already supports it.    │
+╰───────────────────╯╰────────────────────────────╯╰───────────────────────────────────────────────────────╯
+ TIMELINE  ↻ synced 2m ago · 38 feeds                                    n new  r reply  ␣ next unread  ? help
+```
+
+## Features
+
+- **All current twtxt.dev extensions:**
+  - Twt Hash v1 and v2 (the v2 epoch is 2026‑07‑01).
+  - Twt Subject threads.
+  - Multiline twts (U+2028).
+  - Metadata.
+  - The multi-user User-Agent.
+  - Archive Feeds, both reading `# prev` chains and rotating your own feed.
+  - The deprecated Hash Tag, for rendering only.
+- **Inbox layout:** sidebar, a narrow list of compact rows (who, when, a short preview) and a wide reading pane where the full twt and its conversation open, like mail. It collapses to an icon rail below 140 columns and to one pane below 100.
+- **Threads as a hybrid tree:** replies follow the twtxt convention (the conversation's subject plus an @-mention of whom they answer), and twtxter uses that mention to nest each reply under the twt it answers, including replies written by other clients.
+  - Replies are drawn with guide rails.
+  - Branches deeper than four levels collapse into a row that you zoom into, with breadcrumbs.
+  - `+`/`-` folds replies.
+  - `t` switches to a flat, chronological view.
+  - `z` maximizes the pane.
+- **Unambiguous names:** nicks aren't unique, so authors show with their domain (`xuu xuu.example`). In mentions and other inline places the domain appears only when two known feeds share a nick (`@xuu@pod.example`), and the composer never guesses which of them a typed `@xuu` means.
+- **Markdown rendering** (the yarn subset): **bold**, _italic_, `code`, fenced code blocks, quotes, lists, links and images.
+  - Links get numbered references, opened with `o`, and are clickable OSC 8 hyperlinks.
+- **Images that work everywhere:**
+  - kitty and Ghostty: Kitty graphics with Unicode placeholders.
+  - Other terminals: half-block rendering.
+  - The image viewer (`i`) uses iTerm2 or Sixel where the terminal supports them.
+  - Feeds without an avatar get a generated pixel-art one (a silhouette in the author's colors), drawn the same way as real avatars so they all look alike.
+- **Unread tracking:** read state persists, and a "N new since you left" divider marks where you stopped. `␣` jumps to the next unread twt.
+- **Mentions** from any feed, including feeds you don't follow. Alerts appear as toasts and terminal notifications (OSC 9, 777 or 99, or a bell).
+- **Discovery:**
+  - Feeds your follows follow are suggested, ranked by how many of your follows share them.
+  - Feeds that mention you or talk in your threads are fetched as anonymous "peeks".
+  - Missing conversation starts are looked up automatically.
+- **Your feed stays a plain file:** you post, reply, edit and delete, follow and unfollow (as `# follow` lines in your own feed), and edit metadata. A publish hook you choose uploads it after each change.
+- **Search** (FTS5), bookmarks, mutes, keyword and regex filters, and a grouped-by-conversation timeline (`g`).
+- **Configurable:** TOML config, every key remappable, five built-in themes plus custom ones, and light and dark detection.
+
+## Install
+
+```sh
+make install    # or: make build, which puts the binary in bin/twtxter (Go 1.27+)
+twtxter
+```
+
+The first run asks for your nick, your feed's public URL, where to keep your
+local `twtxt.txt`, and an optional publish command. If you already publish a
+feed at that URL, twtxter downloads it so your twts and follows carry over.
+
+Flags: `--config path`, `--debug` (writes `debug.log` to the data directory), `--version`.
+
+Files (XDG locations, also on macOS):
+
+| What | Where |
+|---|---|
+| Config | `~/.config/twtxter/config.toml` |
+| Custom themes | `~/.config/twtxter/themes/*.toml` |
+| Database (cache, read state, bookmarks) | `~/.local/share/twtxter/twtxter.db` |
+| Image cache | `~/.cache/twtxter/media` |
+
+## How publishing works
+
+Your local `twtxt.txt` is the source of truth. Every change does three things:
+
+1. **Writes the file atomically:** to a temp file, then renamed into place. The order of lines and any comments you added by hand are kept.
+2. **Runs your `[publish] hook`** with `sh -c`, in the feed's directory.
+3. **Shows the result:** while it runs, the status bar shows `publishing…`. A failure shows the command's output, and `⇡ unpublished` stays until a publish succeeds (`P` retries).
+
+The hook gets these environment variables:
+
+| Variable | Value |
+|---|---|
+| `TWTXTER_FEED_FILE` | absolute path of your feed |
+| `TWTXTER_FEED_DIR` | its directory |
+| `TWTXTER_CHANGED_FILES` | changed files, newline separated (archives included) |
+| `TWTXTER_ACTION` | `post`, `edit`, `delete`, `follow`, `unfollow`, `metadata`, `archive`, or `test` (a test run from Publishing settings) |
+| `TWTXTER_TWT_HASH` | hash of the affected twt, if any |
+
+Recipes:
+
+```toml
+[publish]
+# upload just the feed file
+hook = 'rsync -az "$TWTXTER_FEED_FILE" me@example.com:/var/www/twtxt.txt'
+
+# when the feed has a folder of its own: sync the folder (archives included)
+hook = 'rsync -az "$TWTXTER_FEED_DIR/" me@example.com:/var/www/twtxt/'
+
+# scp just what changed
+hook = 'echo "$TWTXTER_CHANGED_FILES" | xargs -I{} scp {} me@example.com:/var/www/twtxt/'
+
+# a git repository served by GitHub/Codeberg Pages
+hook = 'cd "$TWTXTER_FEED_DIR" && git add -A && git commit -qm "twtxt: $TWTXTER_ACTION" && git push -q'
+```
+
+Without a hook, changes are saved locally only (you'll be reminded once).
+
+Hooks are guarded against accidents:
+
+- **Feed directly in your home folder (or `/`):** twtxter refuses commands
+  that use `$TWTXTER_FEED_DIR`, and runs the rest in an empty folder, so a
+  command can't publish everything around your feed.
+- **Timeouts:** a timed-out hook is stopped together with everything it
+  started.
+- **No terminal:** hooks run detached from it, so `ssh` or `git` fail with an
+  error instead of waiting on a password prompt you can't see. Use keys
+  (and `ssh-agent`) for hosts you publish to.
+
+To change the hook from inside twtxter, open the palette (`ctrl+p`) and choose
+**Publishing settings…**. You can edit the command and timeout, press
+`ctrl+t` to test the command as typed (it really runs, with
+`TWTXTER_ACTION=test`, and shows its output), and save with `ctrl+s`. Saving
+updates `config.toml` in place, keeping your comments, and takes effect
+immediately.
+
+## Keys
+
+The defaults use arrows and mnemonics. `?` shows them all in the app, and
+`ctrl+p` (or `:`) opens a command palette: everything you can do right now,
+grouped by task (write, the selected twt, views, reading, feeds, your feed,
+appearance), filtered as you type.
+
+| Move | | Twt | | View & app | |
+|---|---|---|---|---|---|
+| `↑` `↓` `PgUp` `PgDn` `Home` `End` | move | `n` | new twt | `1`…`7` | timeline, mentions, threads, bookmarks, discover, feeds, your feed |
+| `⇥` `→` / `⇧⇥` `←` | next / previous pane | `r` | reply | `g` | group timeline by conversation |
+| `⏎` | open / zoom into branch | `R` | branch off a new sub-thread | `t` | thread tree / flat |
+| `esc` `⌫` | back / zoom out | `e` `d` | edit / delete yours | `z` | maximize pane |
+| `␣` | next unread | `o` `i` `y` | open link, view image, copy | `/` | search |
+| | | `b` `m` `f` `p` | bookmark, mute, follow, profile | `ctrl+r` | refresh |
+| | | `u` `x` | toggle read, raw text | `F` `M` `P` | follow URL, edit metadata, retry publish |
+| | | | | `A` `T` `B` `L` | mark this view as read, next theme, hide bots, load archive |
+
+In the composer, `⏎` inserts a line break (stored as U+2028), `ctrl+s` sends,
+`ctrl+e` opens `$EDITOR`, `@` autocompletes the feeds you follow, and `esc`
+keeps a new twt as a draft.
+
+Rebind anything in the config: the action names are those listed in
+[`internal/ui/keys.go`](internal/ui/keys.go).
+
+```toml
+[keys]
+reply = ["r", "ctrl+r"]   # keys claimed here are removed from other actions
+refresh = ["f5"]
+```
+
+## Configuration
+
+`twtxter` writes a commented `config.toml` on first run. All settings:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `me.nick`, `me.url`, `me.feed_file` | — | your identity, the public URL (used for twt hashes) and the local file |
+| `publish.hook`, `publish.timeout` | `""`, `"60s"` | see above |
+| `sync.interval` | `"10m"` | minimum time between fetches of a feed |
+| `sync.respect_refresh` | `true` | honor a feed's `# refresh` when it is longer |
+| `sync.concurrency`, `sync.timeout` | `8`, `"20s"` | parallel fetches and per-request timeout |
+| `ui.theme` | `"twtxter"` | `twtxter`, `catppuccin`, `tokyonight`, `gruvbox`, `ansi` or a custom theme name |
+| `ui.mode` | `"auto"` | `auto` follows the terminal background; `dark`, `light` |
+| `ui.timeline` | `"chronological"` | or `grouped`. `g` switches for the session only; the palette's "Always open the timeline …" saves the current one here |
+| `ui.thread_view` | `"tree"` | or `flat`. `t` switches for the session only; the palette's "Always show threads …" saves the current one here |
+| `ui.mark_read` | `"on-select"` | or `explicit` (only `u` and `A` change read state) |
+| `ui.soft_limit` | `280` | composer length hint (`0` disables) |
+| `ui.mouse`, `ui.relative_time`, `ui.hide_bots` | `true`, `true`, `false` | |
+| `ui.sidebar_width`, `ui.thread_ratio` | `26`, `60` | layout: the reading pane's share of the width in percent; the list gets the rest |
+| `ui.preview_lines` | `2` | lines of text previewed per list row (1–3) |
+| `ui.show_domain` | `"always"` | show the feed's domain next to nicks (nicks aren't unique): `always`, `ambiguous` (only when two known feeds share a nick) or `never` |
+| `images.protocol` | `"auto"` | `kitty`, `iterm2`, `sixel`, `halfblock`, `identicon` (generated avatars only, nothing fetched) or `none` |
+| `images.avatars`, `images.inline_media` | `true`, `true` | |
+| `notify.toast`, `notify.terminal` | `true`, `"auto"` | terminal: `osc9`, `osc777`, `osc99`, `bell`, `off` |
+| `discovery.peek` | `true` | anonymously fetch feeds that mention you or that your follows talk to |
+| `discovery.peek_interval`, `discovery.max_peek_feeds` | `"1h"`, `200` | |
+| `archive.enabled`, `archive.max_twts`, `archive.keep` | `true`, `1000`, `100` | rotate your feed into `twtxt-YYYY-MM-DD.txt` archives |
+
+Filters hide or dim twts:
+
+```toml
+[[filters]]
+kind = "keyword"     # keyword | regex | feed
+value = "crypto"
+action = "hide"      # hide | dim
+```
+
+Unknown keys and invalid values are reported in the app and fall back to
+their defaults. A broken file is reported with its line and column.
+
+### Custom themes
+
+Create `~/.config/twtxter/themes/mine.toml` and set `ui.theme = "mine"`. Any
+color you don't set comes from `base`.
+
+```toml
+base = "twtxter"
+
+[dark]
+accent = "#7FD1B9"
+border_focus = "#7FD1B9"
+unread = "#7FD1B9"
+author_lightness = 0.82   # authors get a hue from their URL at this OKLCH lightness…
+author_chroma = 0.09      # …and chroma; or give a fixed list: authors = ["#…", "#…"]
+
+[light]
+accent = "#1F7A63"
+```
+
+The available colors are `text`, `muted`, `faint`, `accent`, `accent_soft`,
+`border`, `border_focus`, `surface_sel` (`"none"` for no selection
+background), `unread`, `mention`, `warn`, `error`, `success`, `link`, `code`,
+`code_bg` and `on_accent`.
+
+## Privacy
+
+- **Feeds you follow** are fetched with
+  `twtxter/VERSION (+your-url; @your-nick)`. This is the twtxt convention, so
+  feed owners can see their followers.
+- **Peek fetches** (discovery, mentions, missing thread parents) send only
+  `twtxter/VERSION`, so you don't appear as a follower of feeds you don't
+  follow.
+
+## Development
+
+```sh
+make            # build bin/twtxter
+make demo       # run it against realistic fixture feeds (throwaway data in .demo/)
+make check      # gofmt check, go vet and the tests
+make race       # tests with the race detector
+make fuzz       # fuzz the twt and feed parsers (FUZZTIME=30s)
+make perf       # 500 feeds / 50k twts performance check
+make help       # every target
+```
+
+`make demo` starts `tools/fixtureserver`, which serves the fixture feeds. It
+then runs twtxter with separate config, data and cache directories, so your
+real data is never touched. The server stops when you quit.
+
+The code is organised by layer:
+
+| Package | Role |
+|---|---|
+| `internal/twtxt` | the spec: parsing, hashing, metadata, the text tokenizer, the line-preserving feed writer, archive rotation and User-Agents (no I/O) |
+| `internal/store` | SQLite (pure Go) with FTS5 |
+| `internal/fetch` | conditional HTTP fetching |
+| `internal/core` | sync, the in-memory index, threads, discovery and publishing |
+| `internal/media` | terminal probing and image rendering |
+| `internal/ui` | Bubble Tea models |

@@ -1,0 +1,384 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"twtxter/internal/store"
+	"twtxter/internal/twtxt"
+)
+
+// Change describes a mutation of your feed that must be published.
+type Change struct {
+	Action  string   // post | edit | delete | follow | unfollow | metadata | archive
+	Hash    string   // affected twt hash, if any
+	Files   []string // changed files (absolute paths)
+	Summary string   // human-readable description
+}
+
+// HookResult is the outcome of running the publish hook.
+type HookResult struct {
+	Change   Change
+	Output   string
+	Err      error
+	Duration time.Duration
+	Skipped  bool // no hook configured
+}
+
+// ErrEmpty is returned for empty twts.
+var ErrEmpty = errors.New("nothing to post")
+
+// mutate loads, edits and saves the local feed under the own-feed lock.
+func (s *Service) mutate(fn func(ff *twtxt.FeedFile) (Change, error)) (Change, error) {
+	s.ownMu.Lock()
+	defer s.ownMu.Unlock()
+	ff, err := s.LoadOwn()
+	if err != nil {
+		return Change{}, err
+	}
+	ch, err := fn(ff)
+	if err != nil {
+		return ch, err
+	}
+	if err := saveFile(s.Cfg.Me.FeedFile, ff.Bytes()); err != nil {
+		return ch, err
+	}
+	ch.Files = append([]string{s.Cfg.Me.FeedFile}, ch.Files...)
+	s.setUnpublished(true)
+	return ch, nil
+}
+
+// Post appends a new twt (rotating the feed into an archive if it grew past
+// archive.max_twts).
+func (s *Service) Post(ctx context.Context, text string) (Change, error) {
+	text = twtxt.SanitizeText(text)
+	if text == "" {
+		return Change{}, ErrEmpty
+	}
+	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
+		now := time.Now()
+		hashURL := s.OwnHashURL(ff)
+		// Never post two twts with the same second (identical hash input).
+		if last := lastTwtTime(ff); !now.Truncate(time.Second).After(last) {
+			now = last.Add(time.Second)
+		}
+		tw := ff.AppendTwt(now, text)
+		h, _ := twtxt.Hash(hashURL, tw.Created, tw.Text)
+		ch := Change{Action: "post", Hash: h, Summary: "posted"}
+		if s.Cfg.Archive.Enabled {
+			if f, ok := s.rotate(ff, hashURL); ok {
+				ch.Files = append(ch.Files, f)
+				ch.Summary = "posted (old twts archived)"
+			}
+		}
+		return ch, nil
+	})
+	if err != nil {
+		return ch, err
+	}
+	_, err = s.SyncOwn(ctx)
+	return ch, err
+}
+
+func lastTwtTime(ff *twtxt.FeedFile) time.Time {
+	var last time.Time
+	for _, t := range ff.Parse().Twts {
+		if t.Created.After(last) {
+			last = t.Created
+		}
+	}
+	return last
+}
+
+// rotate moves old twts into an archive file next to the main feed.
+func (s *Service) rotate(ff *twtxt.FeedFile, hashURL string) (string, bool) {
+	dir := filepath.Dir(s.Cfg.Me.FeedFile)
+	date := time.Now().Format("2006-01-02")
+	name := ""
+	for n := 1; n < 100; n++ {
+		name = twtxt.ArchiveName(date, n)
+		if _, err := os.Stat(filepath.Join(dir, name)); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+	}
+	trial := ff.Clone()
+	arc := trial.Rotate(s.Cfg.Archive.MaxTwts, s.Cfg.Archive.Keep, hashURL, name)
+	if arc == nil {
+		return "", false
+	}
+	path := filepath.Join(dir, name)
+	if err := saveFile(path, arc.Bytes()); err != nil {
+		return "", false // keep the main feed intact if the archive can't be written
+	}
+	ff.Lines = trial.Lines
+	return path, true
+}
+
+// OwnTwt finds one of your twts by hash.
+func (s *Service) OwnTwt(hash string) (int, twtxt.Twt, *twtxt.FeedFile, error) {
+	ff, err := s.LoadOwn()
+	if err != nil {
+		return 0, twtxt.Twt{}, nil, err
+	}
+	i, t, ok := ff.FindTwt(s.OwnHashURL(ff), hash)
+	if !ok {
+		return 0, twtxt.Twt{}, nil, fmt.Errorf("twt %s is not in %s (archived twts can't be edited)", hash, s.Cfg.Me.FeedFile)
+	}
+	return i, t, ff, nil
+}
+
+// Edit replaces the text of one of your twts. The hash changes (it covers
+// the text), so replies to the old twt become orphaned.
+func (s *Service) Edit(ctx context.Context, hash, text string, keepTimestamp bool) (Change, error) {
+	text = twtxt.SanitizeText(text)
+	if text == "" {
+		return Change{}, ErrEmpty
+	}
+	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
+		hashURL := s.OwnHashURL(ff)
+		i, _, ok := ff.FindTwt(hashURL, hash)
+		if !ok {
+			return Change{}, fmt.Errorf("twt %s not found in your feed", hash)
+		}
+		tw, _ := ff.ReplaceTwt(i, text, keepTimestamp, time.Now())
+		h, _ := twtxt.Hash(hashURL, tw.Created, tw.Text)
+		return Change{Action: "edit", Hash: h, Summary: "edited"}, nil
+	})
+	if err != nil {
+		return ch, err
+	}
+	_, err = s.SyncOwn(ctx)
+	return ch, err
+}
+
+// Delete removes one of your twts.
+func (s *Service) Delete(ctx context.Context, hash string) (Change, error) {
+	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
+		i, _, ok := ff.FindTwt(s.OwnHashURL(ff), hash)
+		if !ok {
+			return Change{}, fmt.Errorf("twt %s not found in your feed", hash)
+		}
+		ff.DeleteLine(i)
+		return Change{Action: "delete", Hash: hash, Summary: "deleted"}, nil
+	})
+	if err != nil {
+		return ch, err
+	}
+	_, err = s.SyncOwn(ctx)
+	return ch, err
+}
+
+// Follow adds "# follow = nick url" to your feed.
+func (s *Service) Follow(ctx context.Context, nick, url string) (Change, error) {
+	url = strings.TrimSpace(url)
+	nick = strings.Join(strings.Fields(nick), "_")
+	if nick == "" {
+		nick = store.HostNick(url)
+	}
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		return Change{}, fmt.Errorf("feed URL must start with http:// or https://")
+	}
+	if twtxt.SameFeedURL(url, s.Cfg.Me.URL) {
+		return Change{}, fmt.Errorf("that's your own feed")
+	}
+	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
+		if !ff.AddFollow(nick, url) {
+			return Change{}, fmt.Errorf("you already follow %s", url)
+		}
+		return Change{Action: "follow", Summary: "followed " + nick}, nil
+	})
+	if err != nil {
+		return ch, err
+	}
+	// SyncOwn registers the feed with next_fetch = 0, so the next sync
+	// fetches it right away.
+	_, err = s.SyncOwn(ctx)
+	return ch, err
+}
+
+// Unfollow removes a follow line from your feed.
+func (s *Service) Unfollow(ctx context.Context, url string) (Change, error) {
+	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
+		if !ff.RemoveFollow(url) {
+			return Change{}, fmt.Errorf("you don't follow %s", url)
+		}
+		return Change{Action: "unfollow", Summary: "unfollowed " + store.HostNick(url)}, nil
+	})
+	if err != nil {
+		return ch, err
+	}
+	_, err = s.SyncOwn(ctx)
+	return ch, err
+}
+
+// AcceptNickChange renames your follow of a feed to its new "# nick".
+func (s *Service) AcceptNickChange(ctx context.Context, f *store.Feed) (Change, error) {
+	nick := f.NickChange
+	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
+		if !ff.RenameFollow(f.URL, nick) {
+			return Change{}, fmt.Errorf("%s is not in your follow list", f.URL)
+		}
+		return Change{Action: "follow", Summary: "renamed " + f.Nick + " → " + nick}, nil
+	})
+	if err != nil {
+		return ch, err
+	}
+	_ = s.Store.SetFeedNick(f.ID, nick)
+	_, err = s.SyncOwn(ctx)
+	return ch, err
+}
+
+// AcceptRedirect moves a follow to the URL its server permanently redirects to.
+func (s *Service) AcceptRedirect(ctx context.Context, f *store.Feed) (Change, error) {
+	to := f.PendingRedirect
+	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
+		if !ff.RemoveFollow(f.URL) {
+			return Change{}, fmt.Errorf("%s is not in your follow list", f.URL)
+		}
+		ff.AddFollow(f.DisplayNick(), to)
+		return Change{Action: "follow", Summary: "updated " + f.DisplayNick() + "'s URL"}, nil
+	})
+	if err != nil {
+		return ch, err
+	}
+	if err := s.Store.ChangeFeedURL(f.ID, to); err != nil {
+		return ch, err
+	}
+	_, err = s.SyncOwn(ctx)
+	return ch, err
+}
+
+// Metadata is the editable part of your feed's header.
+type Metadata struct {
+	Nick        string
+	URLs        []string
+	Avatar      string
+	Description string
+	Links       []string // "text url"
+	Refresh     string
+}
+
+// OwnMetadata reads your feed's editable metadata.
+func (s *Service) OwnMetadata() (Metadata, error) {
+	ff, err := s.LoadOwn()
+	if err != nil {
+		return Metadata{}, err
+	}
+	m := ff.Parse().Meta
+	return Metadata{
+		Nick:        m.Nick(),
+		URLs:        m.URLs(),
+		Avatar:      m.Get("avatar"),
+		Description: strings.ReplaceAll(m.Description(), "\u2028", "\n"),
+		Links:       m.All("link"),
+		Refresh:     m.Get("refresh"),
+	}, nil
+}
+
+// SetMetadata writes your feed's metadata, preserving everything else.
+func (s *Service) SetMetadata(ctx context.Context, md Metadata) (Change, error) {
+	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
+		// md.URLs[0] is the hash input: callers must only change it
+		// knowingly (it re-hashes every twt).
+		ff.SetField("nick", md.Nick)
+		ff.SetField("url", md.URLs...)
+		ff.SetField("avatar", md.Avatar)
+		ff.SetField("description", md.Description)
+		ff.SetField("link", md.Links...)
+		ff.SetField("refresh", md.Refresh)
+		return Change{Action: "metadata", Summary: "updated feed metadata"}, nil
+	})
+	if err != nil {
+		return ch, err
+	}
+	_, err = s.SyncOwn(ctx)
+	return ch, err
+}
+
+// BroadFeedDir reports whether dir is too broad to publish wholesale: your
+// home folder or the filesystem root.
+func BroadFeedDir(dir string) bool {
+	dir = filepath.Clean(dir)
+	if dir == "/" || dir == "." {
+		return true
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.Clean(home) == dir {
+		return true
+	}
+	return false
+}
+
+// RunHook runs the configured publish command for a change.
+func (s *Service) RunHook(ctx context.Context, ch Change) HookResult {
+	return s.RunHookWith(ctx, s.Cfg.Publish.Hook, s.Cfg.Publish.Timeout.Duration, ch)
+}
+
+// RunHookWith runs hook as the publish command (used to test a command
+// before saving it). A success marks the feed as published.
+func (s *Service) RunHookWith(ctx context.Context, hook string, timeout time.Duration, ch Change) HookResult {
+	res := HookResult{Change: ch}
+	hook = strings.TrimSpace(hook)
+	if hook == "" {
+		res.Skipped = true
+		return res
+	}
+	if timeout <= 0 {
+		timeout = s.Cfg.Publish.Timeout.Duration
+	}
+	feedDir := filepath.Dir(s.Cfg.Me.FeedFile)
+	workDir := feedDir
+	if BroadFeedDir(feedDir) {
+		// The feed sits directly in a folder with other things in it (your
+		// home folder, /): uploading "the feed's folder" would publish all
+		// of it. Refuse hooks that do so, and run the rest in an empty
+		// folder so relative paths like "./" can't reach it either.
+		if strings.Contains(hook, "TWTXTER_FEED_DIR") {
+			res.Err = fmt.Errorf("refusing to run: your feed is directly in %s, so $TWTXTER_FEED_DIR is that whole folder. Use $TWTXTER_FEED_FILE (or $TWTXTER_CHANGED_FILES) instead, or move your feed into its own folder", feedDir)
+			return res
+		}
+		tmp, err := os.MkdirTemp("", "twtxter-hook-")
+		if err != nil {
+			res.Err = err
+			return res
+		}
+		defer os.RemoveAll(tmp)
+		workDir = tmp
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-c", hook)
+	isolate(cmd)
+	cmd.Dir = workDir
+	cmd.Env = append(os.Environ(),
+		"TWTXTER_FEED_FILE="+s.Cfg.Me.FeedFile,
+		"TWTXTER_FEED_DIR="+filepath.Dir(s.Cfg.Me.FeedFile),
+		"TWTXTER_CHANGED_FILES="+strings.Join(ch.Files, "\n"),
+		"TWTXTER_ACTION="+ch.Action,
+		"TWTXTER_TWT_HASH="+ch.Hash,
+		"GIT_TERMINAL_PROMPT=0", // never wait for credentials nobody can type
+	)
+	cmd.Stdin = nil
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	cmd.WaitDelay = 2 * time.Second
+	err := cmd.Run()
+	res.Duration = time.Since(start)
+	res.Output = strings.TrimSpace(out.String())
+	if ctx.Err() == context.DeadlineExceeded {
+		err = fmt.Errorf("hook timed out after %s", timeout)
+	}
+	res.Err = err
+	if err == nil {
+		s.setUnpublished(false)
+	}
+	return res
+}

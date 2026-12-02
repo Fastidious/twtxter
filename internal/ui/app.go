@@ -1,0 +1,1032 @@
+// Package ui is twtxter's Bubble Tea v2 interface.
+package ui
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"twtxter/internal/config"
+	"twtxter/internal/core"
+	"twtxter/internal/media"
+	"twtxter/internal/store"
+	"twtxter/internal/theme"
+)
+
+type pane int
+
+const (
+	paneSide pane = iota
+	paneList
+	paneThread
+)
+
+type rect struct{ x, y, w, h int }
+
+func (r rect) contains(x, y int) bool {
+	return x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h
+}
+
+// App is the root Bubble Tea model.
+type App struct {
+	svc     *core.Service
+	cfg     *config.Config
+	paths   config.Paths
+	keys    *Keymap
+	media   *media.Manager
+	version string
+
+	// imageLoads, when set, receives the commands that load images instead
+	// of Update returning them (see mediaCmd). Tests set it.
+	imageLoads func(tea.Cmd)
+
+	theme *theme.Theme
+	dark  bool
+	st    *styles
+
+	width, height int
+	// unicodeCore: the terminal confirmed Unicode core mode (2027), so
+	// Bubble Tea's renderer counts grapheme clusters like the layout does.
+	// Until then View runs the frame through stableWidths.
+	unicodeCore bool
+	ix          *core.Index
+	view        view
+	history     []view
+	focus       pane
+	side        sidebar
+	list        list
+	thread      *threadPane
+	grouped     bool
+	maximized   bool
+	sideHidden  bool
+	pushed      bool // single-pane mode: the thread is shown instead of the list
+	rects       map[pane]rect
+	sideDirty   bool
+	sideBuilt   time.Time
+
+	cache map[string]string
+	raw   map[int64]bool
+	now   time.Time
+
+	syncing       bool
+	syncCh        chan core.SyncEvent
+	syncDone      int
+	syncTotal     int
+	syncNew       int
+	syncErrs      int
+	lastSync      time.Time
+	reloading     bool
+	reloadPending bool
+	spinFrame     int
+	spinning      bool
+
+	hooksRunning int
+	lastChange   *core.Change
+	hookWarned   bool
+	ownMod       time.Time
+
+	knownMentions map[int64]bool
+	firstIndex    bool
+	startTime     time.Time
+	since         time.Time
+	peeked        map[string]bool
+	discoverPeek  bool
+
+	search      []*store.Twt
+	searchQuery string
+
+	overlays []overlay
+	toasts   []toast
+	toastID  int
+
+	draft       string // unsent composer text
+	inactiveSel bool   // rendering the list's selection while another pane has focus
+	warnings    []string
+}
+
+// Options configure a new App.
+type Options struct {
+	Service  *core.Service
+	Config   *config.Config
+	Paths    config.Paths
+	Caps     media.Caps
+	Version  string
+	Warnings []string
+}
+
+// New creates the root model.
+func New(o Options) *App {
+	km, kw := NewKeymap(o.Config.Keys)
+	th, err := theme.Load(o.Config.UI.Theme, o.Paths.ThemesDir)
+	warnings := append(o.Warnings, kw...)
+	if err != nil {
+		warnings = append(warnings, err.Error())
+	}
+	a := &App{
+		svc:           o.Service,
+		cfg:           o.Config,
+		paths:         o.Paths,
+		keys:          km,
+		version:       o.Version,
+		theme:         th,
+		dark:          o.Config.UI.Mode != "light",
+		focus:         paneList,
+		thread:        newThreadPane(o.Config.UI.ThreadView == "flat"),
+		grouped:       o.Config.UI.Timeline == "grouped",
+		cache:         map[string]string{},
+		raw:           map[int64]bool{},
+		now:           time.Now(),
+		knownMentions: map[int64]bool{},
+		firstIndex:    true,
+		startTime:     time.Now(),
+		peeked:        map[string]bool{},
+		rects:         map[pane]rect{},
+		warnings:      warnings,
+	}
+	a.media = media.NewManager(o.Caps, o.Paths.CacheDir+"/media", o.Config.Images.MaxBytes, o.Service.AnonymousUA())
+	a.applyTheme()
+	if v := o.Service.Store.Get("session_end"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			a.since = t
+		}
+	}
+	a.ownMod = o.Service.OwnModTime()
+	return a
+}
+
+func (a *App) applyTheme() {
+	p := a.theme.Dark
+	if !a.dark {
+		p = a.theme.Light
+	}
+	a.st = newStyles(p)
+	a.cache = map[string]string{}
+}
+
+// Messages.
+type (
+	indexMsg struct {
+		ix  *core.Index
+		err error
+	}
+	syncEventMsg struct {
+		ev core.SyncEvent
+		ok bool
+	}
+	tickMsg       time.Time
+	spinMsg       struct{}
+	flushMediaMsg struct{}
+	changeMsg     struct {
+		ch  core.Change
+		err error
+	}
+	hookMsg    core.HookResult
+	peekMsg    struct{ err error }
+	archiveMsg struct {
+		added int
+		more  bool
+		err   error
+	}
+	searchMsg struct {
+		query string
+		twts  []*store.Twt
+		err   error
+	}
+	errMsg  struct{ err error }
+	infoMsg string
+)
+
+// Init starts loading, syncing and the clock.
+func (a *App) Init() tea.Cmd {
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, a.reload(), a.startSync(false), a.tick()}
+	for _, w := range a.warnings {
+		cmds = append(cmds, a.toast(toastWarn, w))
+	}
+	return tea.Batch(cmds...)
+}
+
+func (a *App) tick() tea.Cmd {
+	return tea.Tick(30*time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+func (a *App) spin() tea.Cmd {
+	if a.spinning {
+		return nil
+	}
+	a.spinning = true
+	return tea.Tick(90*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
+}
+
+// reload rebuilds the index in the background (coalescing requests).
+func (a *App) reload() tea.Cmd {
+	if a.reloading {
+		a.reloadPending = true
+		return nil
+	}
+	a.reloading = true
+	svc := a.svc
+	return func() tea.Msg {
+		ix, err := svc.BuildIndex()
+		return indexMsg{ix, err}
+	}
+}
+
+func (a *App) startSync(force bool) tea.Cmd {
+	if a.syncing || !a.cfg.Configured() {
+		return nil
+	}
+	a.syncing = true
+	a.syncDone, a.syncTotal, a.syncNew, a.syncErrs = 0, 0, 0, 0
+	ch := make(chan core.SyncEvent, 64)
+	a.syncCh = ch
+	go a.svc.Sync(context.Background(), force, ch)
+	return tea.Batch(waitSync(ch), a.spin())
+}
+
+func waitSync(ch chan core.SyncEvent) tea.Cmd {
+	return func() tea.Msg {
+		ev, ok := <-ch
+		return syncEventMsg{ev, ok}
+	}
+}
+
+// Update handles messages.
+func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmds []tea.Cmd
+	if _, ok := msg.(flushMediaMsg); !ok && a.media.HasPending() {
+		cmds = append(cmds, a.flushMedia())
+	}
+	switch msg := msg.(type) {
+	case tea.ModeReportMsg:
+		// The same test Bubble Tea uses to switch its renderer to graphemes.
+		if msg.Mode == ansi.ModeUnicodeCore && (msg.Value == ansi.ModeSet || msg.Value == ansi.ModeReset || msg.Value == ansi.ModePermanentlySet) {
+			a.unicodeCore = true
+		}
+	case tea.WindowSizeMsg:
+		a.width, a.height = msg.Width, msg.Height
+		a.cache = map[string]string{}
+		if a.width < 100 && a.focus == paneSide {
+			a.focus = paneList
+		}
+
+	case tea.BackgroundColorMsg:
+		if a.cfg.UI.Mode == "auto" {
+			if d := msg.IsDark(); d != a.dark {
+				a.dark = d
+				a.applyTheme()
+			}
+		}
+
+	case tea.FocusMsg:
+		cmds = append(cmds, a.checkOwnFile())
+
+	case indexMsg:
+		a.reloading = false
+		if msg.err != nil {
+			cmds = append(cmds, a.toast(toastErr, "Loading data failed: "+msg.err.Error()))
+		} else {
+			cmds = append(cmds, a.applyIndex(msg.ix))
+		}
+		if a.reloadPending {
+			a.reloadPending = false
+			cmds = append(cmds, a.reload())
+		}
+
+	case syncEventMsg:
+		cmds = append(cmds, a.onSync(msg))
+
+	case tickMsg:
+		a.now = time.Time(msg)
+		a.cache = map[string]string{}
+		a.sideDirty = true
+		_ = a.svc.Store.Set("session_end", a.now.Format(time.RFC3339))
+		cmds = append(cmds, a.tick(), a.startSync(false), a.checkOwnFile())
+
+	case spinMsg:
+		a.spinning = false
+		a.spinFrame++
+		if a.syncing || a.hooksRunning > 0 {
+			cmds = append(cmds, a.spin())
+		}
+
+	case flushMediaMsg:
+		cmds = append(cmds, a.flushMedia())
+
+	case media.LoadedMsg:
+		a.cache = map[string]string{}
+		if msg.Err == nil && a.media.Caps.Inline == media.ProtoKitty {
+			cmds = append(cmds, tea.Tick(40*time.Millisecond, func(time.Time) tea.Msg { return flushMediaMsg{} }))
+		}
+
+	case changeMsg:
+		cmds = append(cmds, a.onChange(msg))
+
+	case hookMsg:
+		cmds = append(cmds, a.onHook(core.HookResult(msg)))
+
+	case peekMsg:
+		cmds = append(cmds, a.reload())
+
+	case archiveMsg:
+		if msg.err != nil {
+			cmds = append(cmds, a.toast(toastErr, "Archive: "+msg.err.Error()))
+		} else {
+			cmds = append(cmds, a.toast(toastInfo, fmt.Sprintf("Loaded %d archived %s", msg.added, plural(msg.added, "twt", "twts"))), a.reload())
+		}
+
+	case searchMsg:
+		if msg.err != nil {
+			cmds = append(cmds, a.toast(toastErr, "Search: "+msg.err.Error()))
+			break
+		}
+		a.search, a.searchQuery = msg.twts, msg.query
+		if a.view.kind == vSearch {
+			a.view.query = ""
+		}
+		// Land on the results, also when the search was started from the
+		// sidebar or the reading pane (or with the thread pushed on narrow
+		// screens).
+		a.focus = paneList
+		a.pushed = false
+		cmds = append(cmds, a.setView(view{kind: vSearch, query: msg.query}, a.view.kind != vSearch))
+
+	case toastExpireMsg:
+		a.expireToast(msg.id)
+
+	case publishTestMsg:
+		a.hooksRunning--
+		r := core.HookResult(msg)
+		for _, o := range a.overlays {
+			if po, ok := o.(*publishOverlay); ok {
+				po.running, po.result = false, &r
+			}
+		}
+
+	case errMsg:
+		if msg.err != nil {
+			cmds = append(cmds, a.toast(toastErr, msg.err.Error()))
+		}
+
+	case infoMsg:
+		cmds = append(cmds, a.toast(toastInfo, string(msg)))
+
+	case tea.KeyPressMsg:
+		if len(a.overlays) > 0 {
+			cmds = append(cmds, a.updateOverlay(msg))
+		} else {
+			cmds = append(cmds, a.onKey(msg))
+		}
+
+	case tea.PasteMsg:
+		if len(a.overlays) > 0 {
+			cmds = append(cmds, a.updateOverlay(msg))
+		}
+
+	case tea.MouseWheelMsg:
+		if len(a.overlays) == 0 {
+			cmds = append(cmds, a.onWheel(msg.Mouse()))
+		}
+
+	case tea.MouseClickMsg:
+		if len(a.overlays) == 0 {
+			cmds = append(cmds, a.onClick(msg.Mouse()))
+		}
+
+	default:
+		if len(a.overlays) > 0 {
+			cmds = append(cmds, a.updateOverlay(msg))
+		}
+	}
+	cmds = append(cmds, a.mediaCmd(a.ensureMedia()))
+	return a, tea.Batch(cmds...)
+}
+
+func (a *App) flushMedia() tea.Cmd {
+	if seq := a.media.Flush(); seq != "" {
+		return tea.Raw(seq)
+	}
+	return nil
+}
+
+// maxMediaLoads caps the image loads started by one ensureMedia call.
+var maxMediaLoads = 8
+
+// mediaCmd passes on a command that loads images, or hands it to
+// imageLoads when set. The test harness can't run Update's other commands
+// (ticks, sync) but must run these: Load has already marked their images
+// as loading, so a dropped command leaves them stuck.
+func (a *App) mediaCmd(c tea.Cmd) tea.Cmd {
+	if a.imageLoads == nil || c == nil {
+		return c
+	}
+	a.imageLoads(c)
+	return nil
+}
+
+// ensureMedia requests images for what is on screen.
+func (a *App) ensureMedia() tea.Cmd {
+	if a.ix == nil || !a.mediaOn() {
+		return nil
+	}
+	var cmds []tea.Cmd
+	want := func(u string) {
+		// Stop before Load: it marks the URL as loading, so a URL whose
+		// command is dropped would never be requested again. The rest are
+		// requested by a later update (each LoadedMsg triggers one).
+		if len(cmds) >= maxMediaLoads {
+			return
+		}
+		if fn := a.media.Load(u); fn != nil {
+			cmds = append(cmds, func() tea.Msg { return fn() })
+		}
+	}
+	twt := func(t *store.Twt) {
+		if t == nil {
+			return
+		}
+		if a.cfg.Images.Avatars {
+			want(avatarURL(a.ix.Feed(t)))
+		}
+		if a.cfg.Images.InlineMedia {
+			for _, tk := range a.ix.Doc(t).Tokens {
+				if tk.Kind == 5 { // twtxt.KImage
+					want(tk.URL)
+				}
+			}
+		}
+	}
+	for _, i := range a.list.visible() {
+		if i >= len(a.list.items) {
+			continue
+		}
+		switch it := a.list.items[i].(type) {
+		case twtItem:
+			twt(it.t)
+		case convItem:
+			if it.c.RootTwt != nil {
+				twt(it.c.RootTwt)
+			} else {
+				twt(it.c.Latest)
+			}
+		case feedItem:
+			want(avatarURL(it.f))
+		case suggItem:
+			want(avatarURL(it.s.Feed))
+		case profileItem:
+			want(avatarURL(it.f))
+		}
+	}
+	for _, r := range a.thread.ranges {
+		if r.idx < len(a.thread.rows) && a.thread.rows[r.idx].node != nil {
+			twt(a.thread.rows[r.idx].node.Twt)
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+// checkOwnFile reloads when the local feed file changed outside twtxter.
+func (a *App) checkOwnFile() tea.Cmd {
+	m := a.svc.OwnModTime()
+	if m.Equal(a.ownMod) {
+		return nil
+	}
+	a.ownMod = m
+	svc := a.svc
+	return tea.Sequence(func() tea.Msg {
+		_, err := svc.SyncOwn(context.Background())
+		return errMsg{err}
+	}, a.reload())
+}
+
+func (a *App) onSync(msg syncEventMsg) tea.Cmd {
+	if !msg.ok {
+		a.syncing = false
+		a.lastSync = time.Now()
+		a.sideDirty = true
+		if a.syncDone == 0 && a.syncNew == 0 {
+			return nil // nothing was due
+		}
+		return a.reload()
+	}
+	ev := msg.ev
+	var cmds []tea.Cmd
+	switch {
+	case ev.Started:
+		a.syncTotal += ev.Total
+	case ev.Done:
+		if ev.Err != nil {
+			cmds = append(cmds, a.toast(toastErr, ev.Err.Error()))
+		}
+	case ev.Feed != nil:
+		a.syncDone++
+		if ev.Err != nil {
+			a.syncErrs++
+		}
+	case ev.Err != nil:
+		cmds = append(cmds, a.toast(toastErr, ev.Err.Error()))
+	}
+	if len(ev.New) > 0 {
+		a.syncNew += len(ev.New)
+		cmds = append(cmds, a.reload())
+	}
+	cmds = append(cmds, waitSync(a.syncCh))
+	return tea.Batch(cmds...)
+}
+
+// applyIndex installs a new index, preserving selection and thread state.
+func (a *App) applyIndex(ix *core.Index) tea.Cmd {
+	var cmds []tea.Cmd
+	keep := a.list.selectedKey()
+	a.ix = ix
+	a.cache = map[string]string{}
+	a.side.build(ix, a.view)
+	a.sideBuilt = time.Now()
+	a.sideDirty = false
+	if a.view.kind == vFeed {
+		if _, ok := ix.Feeds[a.view.feedID]; !ok {
+			a.view = view{kind: vTimeline}
+		}
+	}
+	off := a.list.offset
+	a.list.setItems(a.buildItems(), keep)
+	a.list.offset = min(off, a.list.cursor)
+	if a.thread.root != "" {
+		a.thread.rebuild(ix)
+		cmds = append(cmds, a.gapFill())
+	} else {
+		cmds = append(cmds, a.syncThread())
+	}
+
+	// Mentions arriving after startup produce notifications.
+	mentions := ix.Mentions()
+	var fresh []*store.Twt
+	for _, t := range mentions {
+		if !a.knownMentions[t.ID] {
+			a.knownMentions[t.ID] = true
+			if !a.firstIndex && !t.Read {
+				fresh = append(fresh, t)
+			}
+		}
+	}
+	a.firstIndex = false
+	if len(fresh) > 0 {
+		cmds = append(cmds, a.notifyMentions(fresh))
+	}
+	if a.view.kind == vDiscover && !a.discoverPeek {
+		cmds = append(cmds, a.peekSuggestions())
+	}
+	return tea.Batch(cmds...)
+}
+
+// gapFill peeks at likely authors of a missing conversation start.
+func (a *App) gapFill() tea.Cmd {
+	th := a.thread.th
+	if th == nil || th.Root.Twt != nil || len(th.MissingAuthors) == 0 || !a.cfg.Discovery.Peek {
+		return nil
+	}
+	var cmds []tea.Cmd
+	for i, u := range th.MissingAuthors {
+		if i >= 2 || a.peeked[u] {
+			continue
+		}
+		a.peeked[u] = true
+		svc := a.svc
+		u := u
+		cmds = append(cmds, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, err := svc.PeekNow(ctx, u)
+			return peekMsg{err}
+		})
+	}
+	return tea.Batch(cmds...)
+}
+
+func (a *App) peekSuggestions() tea.Cmd {
+	a.discoverPeek = true
+	svc, ix := a.svc, a.ix
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		svc.PeekSuggestions(ctx, ix.Suggestions(), 25)
+		return peekMsg{}
+	}
+}
+
+func (a *App) notifyMentions(ts []*store.Twt) tea.Cmd {
+	t := ts[0]
+	nick := t.Nick
+	if f := a.ix.Feed(t); f != nil {
+		nick = f.DisplayNick()
+	}
+	msg := fmt.Sprintf("@%s mentioned you", nick)
+	if len(ts) > 1 {
+		msg = fmt.Sprintf("%d new mentions (latest from @%s)", len(ts), nick)
+	}
+	var cmds []tea.Cmd
+	if a.cfg.Notify.Toast {
+		cmds = append(cmds, a.toast(toastMention, msg))
+	}
+	if seq := a.terminalNotification("twtxter", msg); seq != "" {
+		cmds = append(cmds, tea.Raw(seq))
+	}
+	return tea.Batch(cmds...)
+}
+
+func (a *App) terminalNotification(title, body string) string {
+	body = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == ';' {
+			return ' '
+		}
+		return r
+	}, body)
+	mode := a.cfg.Notify.Terminal
+	if mode == "auto" {
+		switch a.media.Caps.Term {
+		case "kitty":
+			mode = "osc99"
+		case "iterm2", "ghostty", "wezterm", "foot", "windows-terminal":
+			mode = "osc9"
+		default:
+			mode = "bell"
+		}
+	}
+	var seq string
+	switch mode {
+	case "osc9":
+		seq = ansi.Notify(title + ": " + body)
+	case "osc777":
+		seq = "\x1b]777;notify;" + title + ";" + body + "\x07"
+	case "osc99":
+		seq = ansi.DesktopNotification(body, "i=twtxter", "d=1")
+	case "bell":
+		seq = "\a"
+	}
+	if seq != "" && a.media.Caps.Tmux && mode != "bell" {
+		seq = ansi.TmuxPassthrough(seq)
+	}
+	return seq
+}
+
+// Change pipeline: mutate the local feed, then run the publish hook.
+
+func (a *App) runChange(fn func(ctx context.Context) (core.Change, error)) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		ch, err := fn(ctx)
+		return changeMsg{ch, err}
+	}
+}
+
+func (a *App) onChange(msg changeMsg) tea.Cmd {
+	if msg.err != nil {
+		return a.toast(toastErr, msg.err.Error())
+	}
+	a.ownMod = a.svc.OwnModTime()
+	cmds := []tea.Cmd{a.reload(), a.runHook(msg.ch)}
+	if msg.ch.Action == "follow" {
+		cmds = append(cmds, a.startSync(false))
+	}
+	return tea.Batch(cmds...)
+}
+
+func (a *App) runHook(ch core.Change) tea.Cmd {
+	a.hooksRunning++
+	svc := a.svc
+	return tea.Batch(a.spin(), func() tea.Msg {
+		return hookMsg(svc.RunHook(context.Background(), ch))
+	})
+}
+
+func (a *App) onHook(r core.HookResult) tea.Cmd {
+	a.hooksRunning--
+	summary := r.Change.Summary
+	if summary == "" {
+		summary = "saved"
+	}
+	summary = strings.ToUpper(summary[:1]) + summary[1:]
+	switch {
+	case r.Skipped:
+		if !a.hookWarned {
+			a.hookWarned = true
+			return a.toast(toastWarn, summary+" locally — no publish hook configured ([publish] hook)")
+		}
+		return a.toast(toastInfo, summary+" (local only)")
+	case r.Err != nil:
+		a.lastChange = &r.Change
+		out := r.Output
+		if lines := strings.Split(out, "\n"); len(lines) > 3 {
+			out = strings.Join(lines[len(lines)-3:], "\n")
+		}
+		msg := fmt.Sprintf("%s locally, but publishing failed: %v", summary, r.Err)
+		if out != "" {
+			msg += "\n" + out
+		}
+		return a.toast(toastErr, msg+"\n"+a.keys.Keys(ActRetryHook)+" to retry")
+	}
+	a.lastChange = nil
+	return a.toast(toastOK, summary+" · published in "+r.Duration.Round(100*time.Millisecond).String())
+}
+
+// View renders the UI.
+func (a *App) View() tea.View {
+	var v tea.View
+	v.AltScreen = true
+	v.ReportFocus = true
+	if a.cfg.UI.Mouse {
+		v.MouseMode = tea.MouseModeCellMotion
+	}
+	if a.width == 0 || a.height == 0 {
+		return v
+	}
+	if a.ix == nil {
+		v.SetContent(lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center, a.st.muted.Render(a.spinner()+" loading…")))
+		return v
+	}
+	if a.sideDirty && time.Since(a.sideBuilt) > 500*time.Millisecond {
+		a.side.build(a.ix, a.view)
+		a.sideBuilt = time.Now()
+		a.sideDirty = false
+	}
+	unread := 0
+	if len(a.side.items) > 0 {
+		unread = a.side.items[0].count
+	}
+	v.WindowTitle = "twtxter"
+	if unread > 0 {
+		v.WindowTitle = fmt.Sprintf("twtxter (%d)", unread)
+	}
+	base := a.renderPanes() + "\n" + a.renderStatus()
+	layers := []*lipgloss.Layer{lipgloss.NewLayer(base)}
+	for i, o := range a.overlays {
+		box := o.View(a)
+		w, h := lipgloss.Size(box)
+		x := max((a.width-w)/2, 0)
+		y := max((a.height-h)/3, 0)
+		if fo, ok := o.(interface {
+			position(a *App, w, h int) (int, int)
+		}); ok {
+			x, y = fo.position(a, w, h)
+		}
+		layers = append(layers, lipgloss.NewLayer(box).X(x).Y(y).Z(10+i))
+	}
+	if t := a.renderToasts(); t != "" {
+		w, _ := lipgloss.Size(t)
+		layers = append(layers, lipgloss.NewLayer(t).X(max(a.width-w-1, 0)).Y(1).Z(100))
+	}
+	frame := lipgloss.NewCompositor(layers...).Render()
+	if !a.unicodeCore {
+		frame = stableWidths(frame)
+	}
+	v.SetContent(frame)
+	return v
+}
+
+func (a *App) spinner() string {
+	frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+	return frames[a.spinFrame%len(frames)]
+}
+
+// layout computes pane widths for the current terminal size.
+func (a *App) layout() (sideW, listW, threadW int, rail bool) {
+	W := a.width
+	if a.maximized {
+		switch a.focus {
+		case paneThread:
+			return 0, 0, W, false
+		case paneSide:
+			return W, 0, 0, false
+		}
+		return 0, W, 0, false
+	}
+	switch {
+	case W >= 140:
+		if !a.sideHidden {
+			sideW = a.cfg.UI.SidebarWidth
+		}
+	case W >= 100:
+		if !a.sideHidden {
+			sideW, rail = 6, true
+		}
+	default:
+		if a.pushed {
+			return 0, 0, W, false
+		}
+		if a.focus == paneSide && !a.sideHidden {
+			return W, 0, 0, false
+		}
+		return 0, W, 0, false
+	}
+	// The list is an inbox of compact rows; the reading pane gets the rest.
+	rest := W - sideW
+	threadW = rest * a.cfg.UI.ThreadRatio / 100
+	listW = rest - threadW
+	if listW < 38 && rest >= 38+40 {
+		listW = 38
+		threadW = rest - listW
+	}
+	return sideW, listW, threadW, rail
+}
+
+func (a *App) renderPanes() string {
+	H := a.height - 1
+	sideW, listW, threadW, rail := a.layout()
+	var cols []string
+	x := 0
+	a.rects = map[pane]rect{}
+	if sideW > 0 {
+		title := "twtxter"
+		if rail {
+			title = ""
+		}
+		content := a.renderSidebar(sideW-2, H-2, a.focus == paneSide, rail)
+		cols = append(cols, a.st.box(title, "", content, sideW, H, a.focus == paneSide))
+		a.rects[paneSide] = rect{x, 0, sideW, H}
+		x += sideW
+	}
+	if listW > 0 {
+		title, right := a.listTitle(listW - 2)
+		// The open row stays marked (dimmed) while another pane has focus.
+		a.inactiveSel = !(a.focus == paneList || a.focus == paneSide || a.width < 100)
+		content := a.list.render(listW-2, H-2, func(it item, sel bool) string {
+			return a.drawItem(it, listW-2, sel, false)
+		})
+		a.inactiveSel = false
+		cols = append(cols, a.st.box(title, right, content, listW, H, a.focus == paneList))
+		a.rects[paneList] = rect{x, 0, listW, H}
+		x += listW
+	}
+	if threadW > 0 {
+		title, right := a.threadTitle()
+		var content string
+		if pf, sg := a.previewTarget(); a.thread.th == nil && (pf != nil || sg != nil) {
+			title, right = "Preview", ""
+			content = a.renderPreview(pf, sg, threadW-2, H-2)
+		} else {
+			content = a.renderThread(a.thread, threadW-2, H-2, a.focus == paneThread)
+		}
+		cols = append(cols, a.st.box(title, right, content, threadW, H, a.focus == paneThread))
+		a.rects[paneThread] = rect{x, 0, threadW, H}
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, cols...)
+}
+
+// listTitle returns the list pane's title and the note for the right of
+// its top border: the unread count with a hint for marking the view read
+// (shortened to fit width, the pane's inner width).
+func (a *App) listTitle(width int) (string, string) {
+	info := viewInfo[a.view.kind]
+	title := info.name
+	switch a.view.kind {
+	case vTimeline:
+		if a.grouped {
+			title += " · conversations"
+		}
+	case vFeed:
+		if f := a.ix.Feeds[a.view.feedID]; f != nil {
+			title = f.DisplayNick()
+		}
+	case vSearch:
+		title = "Search: " + a.view.query
+	}
+	n := a.listUnread()
+	if n == 0 {
+		if a.view.kind == vSearch {
+			return title, a.st.muted.Render(fmt.Sprintf("%d results", len(a.search)))
+		}
+		return title, ""
+	}
+	count := a.st.unread.Render(fmt.Sprintf("%d unread", n))
+	key := a.keys.First(ActAllRead)
+	if key == "" {
+		return title, count
+	}
+	full := count + a.st.faint.Render(" · ") + a.st.key.Render(key) + a.st.faint.Render(" mark read")
+	// The border holds "─ title " on the left and " note ─" on the right.
+	if 3+ansi.StringWidth(title)+ansi.StringWidth(full)+3+4 <= width {
+		return title, full
+	}
+	return title, count
+}
+
+// listUnread counts the unread twts the list shows: exactly what "mark
+// this view as read" would mark.
+func (a *App) listUnread() int {
+	n := 0
+	for _, it := range a.list.items {
+		switch v := it.(type) {
+		case twtItem:
+			if !v.t.Read {
+				n++
+			}
+		case convItem:
+			n += v.c.Unread
+		}
+	}
+	return n
+}
+
+func (s *sidebar) count(k viewKind) int {
+	for _, it := range s.items {
+		if it.v.kind == k && !it.header {
+			return it.count
+		}
+	}
+	return 0
+}
+
+func (a *App) threadTitle() (string, string) {
+	p := a.thread
+	if p.th == nil {
+		return "Thread", ""
+	}
+	mode := "tree"
+	if p.flat {
+		mode = "flat"
+	}
+	right := a.st.muted.Render(fmt.Sprintf("%d %s · %s", p.th.Size, plural(p.th.Size, "twt", "twts"), mode))
+	return "Thread #" + p.root, right
+}
+
+func (a *App) renderStatus() string {
+	st := a.st
+	name := strings.ToUpper(viewInfo[a.view.kind].name)
+	left := st.pill.Render(name)
+	var parts []string
+	switch {
+	case a.syncing:
+		prog := ""
+		if a.syncTotal > 0 {
+			prog = fmt.Sprintf(" %d/%d", a.syncDone, a.syncTotal)
+		}
+		parts = append(parts, st.accent.Render(a.spinner())+st.muted.Render(" syncing"+prog))
+	case !a.lastSync.IsZero():
+		s := "↻ synced " + relTime(a.lastSync, a.now)
+		if s == "↻ synced now" {
+			s = "↻ synced just now"
+		}
+		parts = append(parts, st.muted.Render(s))
+	}
+	follows := 0
+	errs := 0
+	for _, f := range a.ix.Feeds {
+		if f.Kind == store.KindFollow {
+			follows++
+			if f.Error != "" {
+				errs++
+			}
+		}
+	}
+	parts = append(parts, st.faint.Render(fmt.Sprintf("%d feeds", follows)))
+	if errs > 0 {
+		parts = append(parts, st.err.Render(fmt.Sprintf("%d failing", errs)))
+	}
+	if a.hooksRunning > 0 {
+		parts = append(parts, st.accent.Render(a.spinner())+st.muted.Render(" publishing"))
+	} else if a.svc.Unpublished() {
+		parts = append(parts, st.warn.Render("⇡ unpublished ("+a.keys.Keys(ActRetryHook)+")"))
+	}
+	leftS := left + " " + strings.Join(parts, st.faint.Render(" · "))
+	hints := a.hints()
+	return headerLine(leftS, hints, a.width)
+}
+
+// hints are the contextual key hints in the status bar.
+func (a *App) hints() string {
+	k := a.keys
+	h := func(act Action, desc string) string {
+		return a.st.key.Render(k.First(act)) + " " + a.st.keyDesc.Render(desc)
+	}
+	// The author's profile, unless it's your own feed or already on screen.
+	var profile []string
+	if f := a.selectedFeed(); f != nil && f.ID != 0 && f.Kind != store.KindOwn &&
+		!(a.view.kind == vFeed && a.view.feedID == f.ID) && k.First(ActProfile) != "" {
+		profile = append(profile, h(ActProfile, "profile"))
+	}
+	var hs []string
+	switch a.focus {
+	case paneThread:
+		hs = append(hs, h(ActReply, "reply"), h(ActBranch, "branch"))
+		hs = append(hs, profile...)
+		hs = append(hs, h(ActOpen, "zoom"), h(ActThreadMode, "tree/flat"))
+	case paneSide:
+		hs = append(hs, h(ActOpen, "open"), h(ActNew, "new"))
+	default:
+		hs = append(hs, h(ActNew, "new"), h(ActReply, "reply"))
+		hs = append(hs, profile...)
+		hs = append(hs, h(ActNextUnread, "next unread"))
+	}
+	hs = append(hs, h(ActPalette, "commands"), h(ActHelp, "help"))
+	s := strings.Join(hs, "  ")
+	for ansi.StringWidth(s) > a.width/2 && len(hs) > 2 {
+		hs = hs[1:]
+		s = strings.Join(hs, "  ")
+	}
+	return s + " "
+}

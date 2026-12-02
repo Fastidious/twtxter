@@ -1,0 +1,141 @@
+// Package core implements twtxter's application logic on top of the twtxt
+// spec library, the store and the fetcher: syncing, threads, discovery and
+// publishing your own feed. It is UI-agnostic.
+package core
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"twtxter/internal/config"
+	"twtxter/internal/fetch"
+	"twtxter/internal/store"
+	"twtxter/internal/twtxt"
+)
+
+// Service bundles the application's dependencies.
+type Service struct {
+	Cfg     *config.Config
+	Store   *store.Store
+	Fetcher *fetch.Fetcher
+	Version string
+
+	ownMu   sync.Mutex // serializes edits of the local feed file
+	syncMu  sync.Mutex // one sync at a time
+	peekMu  sync.Mutex
+	peeking map[string]bool
+
+	lastDiscover time.Time // last discoverPeeks run (sync goroutine only)
+}
+
+// New wires a Service.
+func New(cfg *config.Config, st *store.Store, version string) *Service {
+	return &Service{
+		Cfg:     cfg,
+		Store:   st,
+		Fetcher: fetch.New(cfg.Sync.Timeout.Duration, cfg.Sync.MaxFeedBytes),
+		Version: version,
+		peeking: map[string]bool{},
+	}
+}
+
+// FollowerUA is the identifying User-Agent used for feeds you follow.
+func (s *Service) FollowerUA() string {
+	return twtxt.FollowerUserAgent(s.Version, s.Cfg.Me.URL, s.Cfg.Me.Nick)
+}
+
+// AnonymousUA is used for peeks at feeds you don't follow.
+func (s *Service) AnonymousUA() string { return twtxt.AnonymousUserAgent(s.Version) }
+
+// LoadOwn reads the local feed file. A missing file yields an empty feed.
+func (s *Service) LoadOwn() (*twtxt.FeedFile, error) {
+	b, err := os.ReadFile(s.Cfg.Me.FeedFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return &twtxt.FeedFile{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return twtxt.LoadFeedFile(b), nil
+}
+
+// OwnModTime returns the local feed file's modification time.
+func (s *Service) OwnModTime() time.Time {
+	st, err := os.Stat(s.Cfg.Me.FeedFile)
+	if err != nil {
+		return time.Time{}
+	}
+	return st.ModTime()
+}
+
+// saveFile writes data atomically (temp file + rename), preserving the
+// existing file mode.
+func saveFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	mode := os.FileMode(0o644)
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// OwnHashURL is the URL your own twts are hashed with.
+func (s *Service) OwnHashURL(ff *twtxt.FeedFile) string {
+	return ff.Parse().HashURL(s.Cfg.Me.URL)
+}
+
+// OwnURLs are all URLs that identify you (normalized), for mention detection.
+func (s *Service) OwnURLs(ff *twtxt.FeedFile) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(u string) {
+		n := twtxt.NormalizeFeedURL(u)
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	add(s.Cfg.Me.URL)
+	if ff != nil {
+		for _, u := range ff.Parse().Meta.URLs() {
+			add(u)
+		}
+	}
+	return out
+}
+
+// Unpublished reports whether local changes still await a successful hook.
+func (s *Service) Unpublished() bool { return s.Store.Get("unpublished") == "1" }
+
+func (s *Service) setUnpublished(on bool) {
+	v := ""
+	if on {
+		v = "1"
+	}
+	_ = s.Store.Set("unpublished", v)
+}
