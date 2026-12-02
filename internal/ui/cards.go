@@ -286,7 +286,7 @@ func (a *App) profileCard(f *store.Feed, width int, sel bool) string {
 	case store.KindOwn:
 		hints = append(hints, hint(ActMetadata, "edit metadata"), hint(ActNew, "new twt"))
 	case store.KindFollow:
-		hints = append(hints, hint(ActFollow, "unfollow"), hint(ActNew, "mention"))
+		hints = append(hints, hint(ActFollow, "unfollow"), hint(ActRename, "rename"), hint(ActNew, "mention"))
 	default:
 		hints = append(hints, hint(ActFollow, "follow"), hint(ActNew, "mention"))
 	}

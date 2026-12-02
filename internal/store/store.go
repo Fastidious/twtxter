@@ -197,6 +197,9 @@ var migrations = []string{
 		pending TEXT NOT NULL DEFAULT '',
 		pending_not_after INTEGER NOT NULL DEFAULT 0
 	);`,
+	// Until v0.2.0, following a feed by another name than its nick was
+	// flagged as a nick change; those flags can't be told from real ones.
+	`UPDATE feeds SET nick_change = ''`,
 }
 
 func (s *Store) migrate() error {
@@ -438,11 +441,17 @@ func (s *Store) ApplyFeed(ctx context.Context, feedID int64, meta twtxt.Metadata
 	if !archive {
 		metaJSON, _ := json.Marshal(meta.Fields)
 		metaNick := meta.Nick()
+		// A nick change is flagged only when the feed's own nick changes
+		// after one was seen (meta_nick is the previous value here), to
+		// something you don't call it already and haven't declined. That
+		// you follow a feed by another name than its nick isn't a change.
+		// The prompt goes away if the feed takes your name for it.
 		if _, err := tx.Exec(`UPDATE feeds SET meta = ?, hash_url = ?, meta_nick = ?,
 			nick_change = CASE
-				WHEN ? != '' AND nick != '' AND ? != nick AND ? != nick_ack THEN ?
+				WHEN ? = nick THEN ''
+				WHEN meta_nick != '' AND ? != meta_nick AND ? != '' AND nick != '' AND ? != nick_ack THEN ?
 				ELSE nick_change END
-			WHERE id = ?`, string(metaJSON), hashURL, metaNick, metaNick, metaNick, metaNick, metaNick, feedID); err != nil {
+			WHERE id = ?`, string(metaJSON), hashURL, metaNick, metaNick, metaNick, metaNick, metaNick, metaNick, feedID); err != nil {
 			return res, err
 		}
 		if _, err := tx.Exec(`UPDATE twts SET present = 0 WHERE feed_id = ? AND archived = 0`, feedID); err != nil {

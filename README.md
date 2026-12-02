@@ -148,6 +148,7 @@ appearance), filtered as you type.
 | `esc` `⌫` | back / zoom out | `e` `d` | edit / delete yours | `z` | maximize pane |
 | `␣` | next unread | `o` `i` `y` | open link, view image, copy | `/` | search |
 | | | `b` `m` `f` `p` | bookmark, mute, follow, profile | `ctrl+r` | refresh |
+| | | `N` | rename a feed you follow | | |
 | | | `u` `x` | toggle read, raw text | `F` `M` `P` | follow URL, edit metadata, retry publish |
 | | | | | `A` `T` `B` `L` | mark this view as read, next theme, hide bots, load archive |
 

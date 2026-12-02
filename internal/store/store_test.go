@@ -64,14 +64,33 @@ func TestStoreLifecycle(t *testing.T) {
 	if all[1].Created.Format(time.RFC3339) != "2024-01-01T10:00:00+01:00" {
 		t.Errorf("offset lost: %s", all[1].Created)
 	}
+	// Following joe by another name than the feed's nick isn't a change.
 	fd, _ := s.FeedByID(f.ID)
-	if fd.NickChange != "joseph" {
+	if fd.NickChange != "" || fd.MetaNick != "joseph" {
+		t.Errorf("first nick seen flagged as a change: %+v", fd)
+	}
+	// The feed renaming itself is.
+	renamed := twtxt.Metadata{}
+	renamed.Add("nick", "jo")
+	s.ApplyFeed(ctx, f.ID, renamed, u, []IncomingTwt{a}, false)
+	if fd, _ = s.FeedByID(f.ID); fd.NickChange != "jo" {
 		t.Errorf("nick change not flagged: %+v", fd)
 	}
 	s.DismissNickChange(f.ID)
-	s.ApplyFeed(ctx, f.ID, meta, u, []IncomingTwt{a}, false)
+	s.ApplyFeed(ctx, f.ID, renamed, u, []IncomingTwt{a}, false)
 	if fd, _ := s.FeedByID(f.ID); fd.NickChange != "" {
 		t.Errorf("dismissed nick change came back")
+	}
+	// A pending change goes away when the feed takes the name you use.
+	s.ApplyFeed(ctx, f.ID, meta, u, []IncomingTwt{a}, false)
+	if fd, _ := s.FeedByID(f.ID); fd.NickChange != "joseph" {
+		t.Fatalf("change back not flagged: %+v", fd)
+	}
+	same := twtxt.Metadata{}
+	same.Add("nick", "joe")
+	s.ApplyFeed(ctx, f.ID, same, u, []IncomingTwt{a}, false)
+	if fd, _ := s.FeedByID(f.ID); fd.NickChange != "" {
+		t.Errorf("feed took your name for it, prompt stayed: %+v", fd)
 	}
 
 	if err := s.MarkRead(a.Hash); err != nil {
@@ -102,5 +121,29 @@ func TestStoreLifecycle(t *testing.T) {
 	due, _ = s.DueFeeds(time.Now(), KindFollow)
 	if len(due) != 1 || due[0].ETag != "x" {
 		t.Errorf("due = %+v", due)
+	}
+}
+
+// Nick-change flags from before only real changes were flagged are cleared
+// on upgrade.
+func TestNickChangeFlagsClearedOnUpgrade(t *testing.T) {
+	path := t.TempDir() + "/twtxter.db"
+	all := migrations
+	migrations = all[:2]
+	s, err := Open(path)
+	migrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO feeds(url, kind, nick, meta_nick, nick_change) VALUES ('gemini://a.example/twtxt.txt', 'follow', 'a', 'Rob', 'Rob')`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if f, err := s.FeedByURL("gemini://a.example/twtxt.txt"); err != nil || f.NickChange != "" || f.Nick != "a" {
+		t.Errorf("after upgrade: %+v, %v", f, err)
 	}
 }

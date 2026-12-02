@@ -112,6 +112,8 @@ func (a *App) do(act Action) tea.Cmd {
 		return a.muteMenu()
 	case ActFollow:
 		return a.toggleFollow(a.selectedFeed())
+	case ActRename:
+		return a.renameFeed(a.selectedFeed())
 	case ActProfile:
 		if f := a.selectedFeed(); f != nil && f.ID != 0 {
 			a.focus = paneList
@@ -717,6 +719,23 @@ func (a *App) askNickAndFollow(f *store.Feed) tea.Cmd {
 	u := f.URL
 	return a.prompt("Follow "+feedLabel(u)+" as", "nick", def, func(nick string) tea.Cmd {
 		return a.runChange(func(ctx context.Context) (core.Change, error) { return a.svc.Follow(ctx, nick, u) })
+	})
+}
+
+// renameFeed asks for the nick to follow f by.
+func (a *App) renameFeed(f *store.Feed) tea.Cmd {
+	if f == nil || f.Kind != store.KindFollow {
+		return a.toast(toastInfo, "Only feeds you follow have a name of your own")
+	}
+	hint := "nick"
+	if f.MetaNick != "" && f.MetaNick != f.Nick {
+		hint = "they call themselves " + f.MetaNick
+	}
+	return a.prompt("Rename "+f.DisplayNick(), hint, f.DisplayNick(), func(nick string) tea.Cmd {
+		if nick = strings.TrimSpace(nick); nick == "" || nick == f.Nick {
+			return nil
+		}
+		return a.runChange(func(ctx context.Context) (core.Change, error) { return a.svc.RenameFollow(ctx, f, nick) })
 	})
 }
 

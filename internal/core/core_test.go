@@ -129,16 +129,35 @@ func TestEndToEnd(t *testing.T) {
 	if th.Size != 2 || len(th.Root.Children) != 1 || th.Root.Children[0].Hash != annHash {
 		t.Fatalf("thread = %+v", th.Root)
 	}
-	// ann's follow line nick is "ann" but her feed says "annie": prompt.
+	// ann's follow line nick is "ann" and her feed says "annie": a
+	// different name, but not a change.
 	f, _ := fx.svc.Store.FeedByURL(ann)
-	if f.NickChange != "annie" {
+	if f.NickChange != "" || f.MetaNick != "annie" {
+		t.Errorf("nick change = %q, meta nick %q", f.NickChange, f.MetaNick)
+	}
+	// She renames herself: prompt, and accepting renames the follow.
+	fx.serve("/ann.txt", "# nick = anne\n"+annReplyTS+"\t"+annReply+"\n")
+	fx.sync(true)
+	if f, _ = fx.svc.Store.FeedByURL(ann); f.NickChange != "anne" {
 		t.Errorf("nick change = %q", f.NickChange)
 	}
 	if _, err := fx.svc.AcceptNickChange(ctx, f); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(read(t, fx.svc.Cfg.Me.FeedFile), "# follow = annie "+ann) {
+	if !strings.Contains(read(t, fx.svc.Cfg.Me.FeedFile), "# follow = anne "+ann) {
 		t.Errorf("rename not written")
+	}
+	// Renaming a follow yourself.
+	f, _ = fx.svc.Store.FeedByURL(ann)
+	if ch, err := fx.svc.RenameFollow(ctx, f, "Ann from  work"); err != nil || ch.Summary != "renamed anne → Ann_from_work" {
+		t.Fatalf("rename: %+v %v", ch, err)
+	}
+	if f, _ = fx.svc.Store.FeedByURL(ann); f.Nick != "Ann_from_work" || f.NickChange != "" ||
+		!strings.Contains(read(t, fx.svc.Cfg.Me.FeedFile), "# follow = Ann_from_work "+ann) {
+		t.Errorf("rename not applied: nick %q, feed:\n%s", f.Nick, read(t, fx.svc.Cfg.Me.FeedFile))
+	}
+	if _, err := fx.svc.RenameFollow(ctx, f, "  "); err == nil {
+		t.Errorf("empty nick accepted")
 	}
 
 	// The stranger is mentioned by nobody we follow, so peek them directly

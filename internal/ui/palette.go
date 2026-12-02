@@ -98,6 +98,7 @@ func (a *App) paletteEntries() []paletteEntry {
 			add(sel, ActProfile, "Open "+f.DisplayNick()+"'s profile")
 		}
 		if f.Kind == store.KindFollow {
+			add(sel, ActRename, "Rename "+f.DisplayNick()+"…")
 			add(sel, ActFollow, "Unfollow "+f.DisplayNick())
 		} else {
 			add(sel, ActFollow, "Follow "+f.DisplayNick()+"…")

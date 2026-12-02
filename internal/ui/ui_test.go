@@ -1228,7 +1228,7 @@ func TestProfileCardHints(t *testing.T) {
 		switch f.Kind {
 		case store.KindFollow:
 			followed = true
-			for _, act := range []Action{ActFollow, ActNew} {
+			for _, act := range []Action{ActFollow, ActRename, ActNew} {
 				if want := h.app.st.key.Render(h.app.keys.Keys(act)); !strings.Contains(card, want) {
 					t.Errorf("card for %s lacks the accented key %q:\n%q", f.URL, want, card)
 				}
@@ -1404,5 +1404,47 @@ func TestReviewChangedCertificate(t *testing.T) {
 	}
 	if f, _ = st.FeedByID(f.ID); f.CertChange != "" || !f.NextFetch.IsZero() {
 		t.Errorf("feed after trusting: CertChange=%q next=%v", f.CertChange, f.NextFetch)
+	}
+}
+
+// N renames a followed feed: the prompt offers the current name and hints
+// at the feed's own nick, and the new name is written to your follow line.
+func TestRenameFollowedFeed(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(140, 50)
+	f, err := h.svc.Store.FeedByURL(h.fx.URL("lyse"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f = h.app.ix.Feeds[f.ID]
+	h.app.overlays = nil
+	h.app.renameFeed(f)
+	p, ok := h.app.overlays[len(h.app.overlays)-1].(*promptOverlay)
+	if !ok || p.input.Value() != f.DisplayNick() || !strings.Contains(ansi.Strip(p.View(h.app)), "Rename "+f.DisplayNick()) {
+		t.Fatalf("prompt: %+v", h.app.overlays)
+	}
+	p.input.SetValue("lyse the photographer")
+	_, cmd := p.Update(h.app, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("no change command")
+	}
+	if msg, ok := cmd().(changeMsg); !ok || msg.err != nil {
+		t.Fatalf("rename: %+v", msg)
+	}
+	feed, _ := os.ReadFile(h.svc.Cfg.Me.FeedFile)
+	if !strings.Contains(string(feed), "# follow = lyse_the_photographer "+f.URL) {
+		t.Errorf("follow line not renamed:\n%s", feed)
+	}
+
+	// Feeds you don't follow have no name of your own.
+	for _, other := range h.app.ix.Feeds {
+		if other.Kind == store.KindPeek {
+			h.app.overlays = nil
+			h.app.renameFeed(other)
+			if len(h.app.overlays) != 0 {
+				t.Errorf("rename offered for a peek feed")
+			}
+			break
+		}
 	}
 }

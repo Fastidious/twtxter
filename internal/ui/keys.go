@@ -32,6 +32,7 @@ const (
 	ActBookmark    Action = "bookmark"
 	ActMute        Action = "mute"
 	ActFollow      Action = "follow"
+	ActRename      Action = "rename_feed"
 	ActProfile     Action = "profile"
 	ActToggleRead  Action = "toggle_read"
 	ActNextUnread  Action = "next_unread"
@@ -97,6 +98,7 @@ var defaultBindings = []binding{
 	{ActBookmark, []string{"b"}, "bookmark", "Twt"},
 	{ActMute, []string{"m"}, "mute feed or thread", "Twt"},
 	{ActFollow, []string{"f"}, "follow / unfollow author", "Twt"},
+	{ActRename, []string{"N"}, "rename a feed you follow", "Twt"},
 	{ActProfile, []string{"p"}, "author's profile", "Twt"},
 	{ActToggleRead, []string{"u"}, "toggle read", "Twt"},
 	{ActRaw, []string{"x"}, "show raw twt text", "Twt"},

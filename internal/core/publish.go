@@ -221,12 +221,22 @@ func (s *Service) Unfollow(ctx context.Context, url string) (Change, error) {
 
 // AcceptNickChange renames your follow of a feed to its new "# nick".
 func (s *Service) AcceptNickChange(ctx context.Context, f *store.Feed) (Change, error) {
-	nick := f.NickChange
+	return s.RenameFollow(ctx, f, f.NickChange)
+}
+
+// RenameFollow changes the nick you follow a feed by, in its "# follow"
+// line. Spaces become underscores, as in Follow.
+func (s *Service) RenameFollow(ctx context.Context, f *store.Feed, nick string) (Change, error) {
+	nick = strings.Join(strings.Fields(nick), "_")
+	if nick == "" {
+		return Change{}, fmt.Errorf("a nick can't be empty")
+	}
+	old := f.DisplayNick()
 	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
 		if !ff.RenameFollow(f.URL, nick) {
 			return Change{}, fmt.Errorf("%s is not in your follow list", f.URL)
 		}
-		return Change{Action: "follow", Summary: "renamed " + f.Nick + " → " + nick}, nil
+		return Change{Action: "follow", Summary: "renamed " + old + " → " + nick}, nil
 	})
 	if err != nil {
 		return ch, err
