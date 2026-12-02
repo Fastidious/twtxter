@@ -223,6 +223,8 @@ func (a *App) feedRow(f *store.Feed, width int, sel bool) string {
 		second = st.warn.Render(fmt.Sprintf("⚠ now calls themselves %q · ⏎ to review", f.NickChange))
 	case f.PendingRedirect != "":
 		second = st.warn.Render("⚠ moved permanently · ⏎ to review")
+	case f.CertChange != "":
+		second = st.warn.Render("⚠ certificate changed · ⏎ to review")
 	case f.Error != "":
 		second = st.err.Render("✗ " + f.Error)
 	case f.Meta.Description() != "":

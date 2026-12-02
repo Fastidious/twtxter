@@ -17,6 +17,7 @@ import (
 
 	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/internal/fetch"
 	"git.mills.io/fastidious/twtxter/internal/theme"
 	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
@@ -299,8 +300,8 @@ func (a *App) openMetaEditor() tea.Cmd {
 		if strings.ContainsAny(nick, " \t") {
 			return nil, "Nicks can't contain spaces"
 		}
-		if !strings.HasPrefix(feedURL, "https://") && !strings.HasPrefix(feedURL, "http://") {
-			return nil, "The feed URL must start with https:// (or http://)"
+		if !fetch.Supported(feedURL) {
+			return nil, "The feed URL must start with https:// (or http://, gemini://, gopher://)"
 		}
 		if feedURL != first && ownTwts > 0 && !confirmURL {
 			confirmURL = true
@@ -414,8 +415,8 @@ func (m *setupModel) submit(v []string) (tea.Cmd, string) {
 	switch {
 	case nick == "" || strings.ContainsAny(nick, " \t"):
 		return nil, "Please choose a nick without spaces"
-	case !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://"):
-		return nil, "The feed URL must start with https:// (or http://)"
+	case !fetch.Supported(u):
+		return nil, "The feed URL must start with https:// (or http://, gemini://, gopher://)"
 	case file == "":
 		return nil, "Please choose where to keep your feed file"
 	}

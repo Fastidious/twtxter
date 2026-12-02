@@ -46,6 +46,7 @@ type Feed struct {
 	Failures        int
 	PendingRedirect string
 	NickChange      string // MetaNick differs from Nick and the user hasn't decided yet
+	CertChange      string // Gemini server ("host:port") whose new certificate was refused; the user decides
 	TwtCount        int
 	LastTwt         time.Time
 	Unread          int
@@ -185,6 +186,17 @@ var migrations = []string{
 		INSERT INTO twts_fts(twts_fts, rowid, text) VALUES ('delete', old.id, old.text);
 		INSERT INTO twts_fts(rowid, text) VALUES (new.id, new.text);
 	END;`,
+	// Gemini certificates trusted on first use, and the alert a feed shows
+	// when its server's certificate changed.
+	`ALTER TABLE feeds ADD COLUMN cert_change TEXT NOT NULL DEFAULT '';
+	CREATE TABLE tls_pins (
+		server TEXT PRIMARY KEY,
+		fingerprint TEXT NOT NULL,
+		not_after INTEGER NOT NULL,
+		trusted_at INTEGER NOT NULL,
+		pending TEXT NOT NULL DEFAULT '',
+		pending_not_after INTEGER NOT NULL DEFAULT 0
+	);`,
 }
 
 func (s *Store) migrate() error {
@@ -227,14 +239,14 @@ func fromUnix(n int64) time.Time {
 }
 
 const feedCols = `f.id, f.url, f.kind, f.nick, f.meta_nick, f.hash_url, f.meta, f.etag, f.last_modified,
-	f.last_fetch, f.last_ok, f.status, f.error, f.next_fetch, f.failures, f.pending_redirect, f.nick_change`
+	f.last_fetch, f.last_ok, f.status, f.error, f.next_fetch, f.failures, f.pending_redirect, f.nick_change, f.cert_change`
 
 func scanFeed(sc interface{ Scan(...any) error }, extra ...any) (*Feed, error) {
 	var f Feed
 	var meta string
 	var lastFetch, lastOK, next int64
 	dest := []any{&f.ID, &f.URL, &f.Kind, &f.Nick, &f.MetaNick, &f.HashURL, &meta, &f.ETag, &f.LastModified,
-		&lastFetch, &lastOK, &f.Status, &f.Error, &next, &f.Failures, &f.PendingRedirect, &f.NickChange}
+		&lastFetch, &lastOK, &f.Status, &f.Error, &next, &f.Failures, &f.PendingRedirect, &f.NickChange, &f.CertChange}
 	if err := sc.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
@@ -367,6 +379,7 @@ type FetchState struct {
 	NextFetch       time.Time
 	Failures        int
 	PendingRedirect string
+	CertChange      string // the Gemini server whose certificate changed
 	OK              bool
 }
 
@@ -376,9 +389,10 @@ func (s *Store) RecordFetch(id int64, st FetchState) error {
 	_, err := s.db.Exec(`UPDATE feeds SET status = ?, error = ?, etag = CASE WHEN ? != '' THEN ? ELSE etag END,
 		last_modified = CASE WHEN ? != '' THEN ? ELSE last_modified END, next_fetch = ?, failures = ?,
 		pending_redirect = CASE WHEN ? != '' THEN ? ELSE pending_redirect END,
+		cert_change = CASE WHEN ? THEN '' WHEN ? != '' THEN ? ELSE cert_change END,
 		last_fetch = ?, last_ok = CASE WHEN ? THEN ? ELSE last_ok END WHERE id = ?`,
 		st.Status, st.Error, st.ETag, st.ETag, st.LastModified, st.LastModified, unix(st.NextFetch), st.Failures,
-		st.PendingRedirect, st.PendingRedirect, unix(now), st.OK, unix(now), id)
+		st.PendingRedirect, st.PendingRedirect, st.OK, st.CertChange, st.CertChange, unix(now), st.OK, unix(now), id)
 	return err
 }
 

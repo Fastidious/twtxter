@@ -12,6 +12,7 @@ import (
 
 	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/internal/fetch"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/theme"
 	"git.mills.io/fastidious/twtxter/internal/twtxt"
@@ -741,11 +742,55 @@ func (a *App) feedMenu(f *store.Feed) tea.Cmd {
 				return tea.Sequence(func() tea.Msg { return errMsg{a.svc.Store.ClearRedirect(f.ID)} }, a.reload())
 			}})
 	}
+	if f.CertChange != "" {
+		server := f.CertChange
+		opts = append(opts, menuOption{label: "Review the new certificate of " + fetch.ServerName(server), run: func() tea.Cmd {
+			return a.reviewCert(server)
+		}})
+	}
 	opts = append(opts, menuOption{label: "Unfollow", run: func() tea.Cmd { return a.toggleFollow(f) }})
-	if len(opts) == 2 && f.NickChange == "" && f.PendingRedirect == "" {
+	if len(opts) == 2 && f.NickChange == "" && f.PendingRedirect == "" && f.CertChange == "" {
 		return opts[0].run()
 	}
 	return a.menu(f.DisplayNick(), opts)
+}
+
+// reviewCert asks whether to trust the certificate a Gemini server presents
+// now in place of the one trusted on first use.
+func (a *App) reviewCert(server string) tea.Cmd {
+	name := fetch.ServerName(server)
+	pc, err := a.svc.Store.PendingPin(server)
+	if err != nil {
+		return tea.Batch(a.toast(toastInfo, name+"'s certificate is trusted again"), a.reload())
+	}
+	text := fmt.Sprintf("%s now presents a different certificate from the one you trusted on %s, which is valid until %s.\n\n"+
+		"That's expected if its owner replaced the certificate early, and it's also what someone intercepting the connection would look like. "+
+		"If you can, compare the new fingerprint with one its owner publishes.\n\n"+
+		"Trusted  %s\nNew      %s\n\n"+
+		"Its feeds aren't read until you trust it.",
+		name, pc.TrustedSince.Local().Format("2 Jan 2006"), pc.TrustedUntil.Local().Format("2 Jan 2006"),
+		fingerprintLines(pc.Trusted), fingerprintLines(pc.Pending))
+	fp := pc.Pending
+	return a.confirm("Certificate changed", text, "Trust", func() tea.Cmd {
+		if err := a.svc.Store.AcceptPin(server, fp); err != nil {
+			return tea.Batch(a.toast(toastErr, err.Error()), a.reload())
+		}
+		return tea.Batch(a.toast(toastOK, "Trusted the new certificate of "+name), a.reload(), a.startSync(false))
+	})
+}
+
+// fingerprintLines shows a SHA-256 fingerprint in groups of four hex
+// digits, eight groups to a line, the second line indented to match the
+// labels in reviewCert.
+func fingerprintLines(fp string) string {
+	var groups []string
+	for i := 0; i < len(fp); i += 4 {
+		groups = append(groups, fp[i:min(i+4, len(fp))])
+	}
+	if len(groups) <= 8 {
+		return strings.Join(groups, " ")
+	}
+	return strings.Join(groups[:8], " ") + "\n         " + strings.Join(groups[8:], " ")
 }
 
 func (a *App) loadArchive(f *store.Feed) tea.Cmd {

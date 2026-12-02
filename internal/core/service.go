@@ -33,10 +33,14 @@ type Service struct {
 
 // New wires a Service.
 func New(cfg *config.Config, st *store.Store, version string) *Service {
+	f := fetch.New(cfg.Sync.Timeout.Duration, cfg.Sync.MaxFeedBytes)
+	if st != nil {
+		f.Pins = st // Gemini certificates stay trusted across runs
+	}
 	return &Service{
 		Cfg:     cfg,
 		Store:   st,
-		Fetcher: fetch.New(cfg.Sync.Timeout.Duration, cfg.Sync.MaxFeedBytes),
+		Fetcher: f,
 		Version: version,
 		peeking: map[string]bool{},
 	}

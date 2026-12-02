@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"git.mills.io/fastidious/twtxter/internal/fetch"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
@@ -49,7 +50,7 @@ func (s *Service) discoverPeeks() error {
 		}
 		for _, m := range twtxt.MentionsOf(t.Text) {
 			key := twtxt.NormalizeFeedURL(m.URL)
-			if known[key] || !strings.HasPrefix(key, "http") {
+			if known[key] || !fetch.Supported(key) {
 				continue
 			}
 			counts[key]++

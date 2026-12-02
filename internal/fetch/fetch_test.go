@@ -63,9 +63,9 @@ func TestFetch(t *testing.T) {
 	if r.Err == nil || r.Status != 404 {
 		t.Errorf("404: %+v", r)
 	}
-	r = f.Fetch(ctx, Request{URL: "gopher://x/0/twtxt.txt"})
+	r = f.Fetch(ctx, Request{URL: "ftp://x/twtxt.txt"})
 	if r.Err == nil {
-		t.Errorf("gopher accepted")
+		t.Errorf("ftp accepted")
 	}
 }
 

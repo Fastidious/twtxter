@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"git.mills.io/fastidious/twtxter/internal/fetch"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
@@ -182,8 +183,8 @@ func (s *Service) Follow(ctx context.Context, nick, url string) (Change, error) 
 	if nick == "" {
 		nick = store.HostNick(url)
 	}
-	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		return Change{}, fmt.Errorf("feed URL must start with http:// or https://")
+	if !fetch.Supported(url) {
+		return Change{}, fmt.Errorf("feed URL must start with https://, http://, gemini:// or gopher://")
 	}
 	if twtxt.SameFeedURL(url, s.Cfg.Me.URL) {
 		return Change{}, fmt.Errorf("that's your own feed")

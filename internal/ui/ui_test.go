@@ -1357,3 +1357,52 @@ func TestPublishToasts(t *testing.T) {
 		}
 	}
 }
+
+// A feed whose Gemini capsule changed certificates is flagged in Feeds, and
+// its menu shows both fingerprints before trusting the new one.
+func TestReviewChangedCertificate(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(140, 50)
+	st := h.svc.Store
+	f, err := st.FeedByURL(h.fx.URL("lyse"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const server = "lyse.example:1965"
+	trusted, changed := strings.Repeat("aaaa", 16), strings.Repeat("bbbb", 15)+"cdef"
+	year := time.Now().Add(365 * 24 * time.Hour)
+	_ = st.TrustPin(server, trusted, year)
+	_ = st.ChangedPin(server, changed, year)
+	_ = st.RecordFetch(f.ID, store.FetchState{Error: "the certificate of lyse.example changed since you first connected", CertChange: server, NextFetch: year})
+	ix, err := h.svc.BuildIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.Update(indexMsg{ix: ix})
+	h.key("6")
+	if s := h.screen(); !strings.Contains(s, "certificate changed · ⏎ to review") {
+		t.Errorf("feeds list doesn't flag the change:\n%s", s)
+	}
+
+	h.app.overlays = nil
+	h.app.feedMenu(h.app.ix.Feeds[f.ID])
+	menu := ansi.Strip(h.app.overlays[0].View(h.app))
+	if !strings.Contains(menu, "Review the new certificate of lyse.example") {
+		t.Fatalf("menu:\n%s", menu)
+	}
+	h.key("2")
+	dialog := ansi.Strip(h.app.overlays[len(h.app.overlays)-1].View(h.app))
+	for _, want := range []string{"Certificate changed", "aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa", "bbbb bbbb bbbb bbbb bbbb bbbb bbbb cdef", "Trust"} {
+		if !strings.Contains(dialog, want) {
+			t.Errorf("dialog lacks %q:\n%s", want, dialog)
+		}
+	}
+	h.app.syncing = true // trusting starts a sync; keep this test offline
+	h.key("y")
+	if fp, _, _ := st.Pin(server); fp != changed {
+		t.Errorf("pin after trusting = %q", fp)
+	}
+	if f, _ = st.FeedByID(f.ID); f.CertChange != "" || !f.NextFetch.IsZero() {
+		t.Errorf("feed after trusting: CertChange=%q next=%v", f.CertChange, f.NextFetch)
+	}
+}

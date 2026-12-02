@@ -21,6 +21,8 @@ import (
 	"time"
 
 	_ "golang.org/x/image/webp"
+
+	"git.mills.io/fastidious/twtxter/internal/fetch"
 )
 
 // LoadedMsg is sent when an image finished loading (or failed).
@@ -50,7 +52,11 @@ type kittyKey struct {
 
 // Manager loads, caches and renders images.
 type Manager struct {
-	Caps     Caps
+	Caps Caps
+	// Fetcher loads images from Gemini and Gopher; without one, only
+	// http(s) images load.
+	Fetcher *fetch.Fetcher
+
 	dir      string
 	client   *http.Client
 	maxBytes int64
@@ -141,11 +147,44 @@ func (m *Manager) fetch(url string) (image.Image, error) {
 			}
 		}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	b, err := m.download(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	img, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	// Bound memory: keep at most 1024px on the long side.
+	if bd := img.Bounds(); bd.Dx() > 1024 || bd.Dy() > 1024 {
+		w, h := bd.Dx(), bd.Dy()
+		if w > h {
+			h, w = h*1024/w, 1024
+		} else {
+			w, h = w*1024/h, 1024
+		}
+		img = resize(img, max(1, w), max(1, h))
+	}
+	if err := os.MkdirAll(m.dir, 0o755); err == nil {
+		_ = os.WriteFile(path, b, 0o644)
+	}
+	return img, nil
+}
+
+// download reads an image, up to maxBytes.
+func (m *Manager) download(ctx context.Context, url string) ([]byte, error) {
+	if m.Fetcher != nil && (strings.HasPrefix(url, "gemini://") || strings.HasPrefix(url, "gopher://")) {
+		res := m.Fetcher.Fetch(ctx, fetch.Request{URL: url, MaxBytes: m.maxBytes})
+		if errors.Is(res.Err, fetch.ErrTooLarge) {
+			return nil, errors.New("image too large")
+		}
+		return res.Body, res.Err
+	}
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
 		return nil, errors.New("unsupported image URL")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -166,24 +205,7 @@ func (m *Manager) fetch(url string) (image.Image, error) {
 	if int64(len(b)) > m.maxBytes {
 		return nil, errors.New("image too large")
 	}
-	img, _, err := image.Decode(bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-	// Bound memory: keep at most 1024px on the long side.
-	if bd := img.Bounds(); bd.Dx() > 1024 || bd.Dy() > 1024 {
-		w, h := bd.Dx(), bd.Dy()
-		if w > h {
-			h, w = h*1024/w, 1024
-		} else {
-			w, h = w*1024/h, 1024
-		}
-		img = resize(img, max(1, w), max(1, h))
-	}
-	if err := os.MkdirAll(m.dir, 0o755); err == nil {
-		_ = os.WriteFile(path, b, 0o644)
-	}
-	return img, nil
+	return b, nil
 }
 
 // Kinds of renders.

@@ -87,7 +87,7 @@ func (s *sidebar) build(ix *core.Index, current view) {
 	for _, f := range ix.Feeds {
 		if f.Kind == store.KindFollow {
 			feeds = append(feeds, f)
-			if f.NickChange != "" || f.PendingRedirect != "" {
+			if f.NickChange != "" || f.PendingRedirect != "" || f.CertChange != "" {
 				items[5].alert = true
 			}
 		}
@@ -103,7 +103,7 @@ func (s *sidebar) build(ix *core.Index, current view) {
 			v:     view{kind: vFeed, feedID: f.ID},
 			label: f.DisplayNick(),
 			count: f.Unread,
-			alert: f.Error != "" || f.NickChange != "" || f.PendingRedirect != "",
+			alert: needsAttention(f),
 			url:   f.URL,
 		})
 	}

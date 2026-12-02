@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -240,6 +241,10 @@ func (s *Service) fetchFeed(ctx context.Context, f *store.Feed) SyncEvent {
 	state := store.FetchState{Status: res.Status, ETag: res.ETag, LastModified: res.LastModified, PendingRedirect: res.PermanentRedirect}
 	if res.Err != nil {
 		state.Error = res.Err.Error()
+		var cc *fetch.CertChangedError
+		if errors.As(res.Err, &cc) {
+			state.CertChange = cc.Server
+		}
 		state.Failures = f.Failures + 1
 		state.NextFetch = time.Now().Add(fetch.Backoff(s.interval(f, f.Meta), state.Failures))
 		_ = s.Store.RecordFetch(f.ID, state)

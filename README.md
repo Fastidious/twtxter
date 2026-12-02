@@ -36,6 +36,9 @@ microblog made of plain text files. It is built with Bubble Tea v2.
   - Feeds your follows follow are suggested, ranked by how many of your follows share them.
   - Feeds that mention you or talk in your threads are fetched as anonymous "peeks".
   - Missing conversation starts are looked up automatically.
+- **Feeds on the web, Gemini and Gopher:** follow `https://`, `gemini://` and `gopher://` feeds alike; avatars and images load from all three.
+  - Gemini certificates are trusted on first use (see [Gemini certificates](#gemini-certificates)).
+  - Neither protocol has conditional requests, so twtxter compares each download with the last one and skips the work when nothing changed.
 - **Your feed stays a plain file:** you post, reply, edit and delete, follow and unfollow (as `# follow` lines in your own feed), and edit metadata. A publish hook you choose uploads it after each change.
 - **Search** (FTS5), bookmarks, mutes, keyword and regex filters, and a grouped-by-conversation timeline (`g`).
 - **Configurable:** TOML config, every key remappable, five built-in themes plus custom ones, and light and dark detection.
@@ -233,6 +236,29 @@ background), `unread`, `mention`, `warn`, `error`, `success`, `link`, `code`,
 - **Peek fetches** (discovery, mentions, missing thread parents) send only
   `twtxter/VERSION`, so you don't appear as a follower of feeds you don't
   follow.
+- **Gemini and Gopher** requests carry nothing but the URL, so the owners of
+  feeds you follow there can't see you as a follower.
+
+### Gemini certificates
+
+Most Gemini servers use self-signed certificates. twtxter trusts them the way
+SSH trusts host keys: the first time it connects to a capsule, it remembers
+the certificate's public key, and from then on it refuses a different one.
+
+- A capsule whose certificate changes shows **⚠ certificate changed** in
+  Feeds. Press `⏎` on it to compare the trusted and new fingerprints and
+  decide whether to trust the new one. Until you do, its feeds aren't read.
+- A new certificate is accepted without asking when the trusted one has
+  expired, or when a certificate authority your system trusts signed it for
+  that host name.
+
+The fingerprint is the SHA-256 of the certificate's public key. To check one
+yourself:
+
+```sh
+openssl s_client -connect example.org:1965 -servername example.org </dev/null 2>/dev/null |
+  openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256
+```
 
 ## Development
 
@@ -256,7 +282,7 @@ The code is organised by layer:
 |---|---|
 | `internal/twtxt` | the spec: parsing, hashing, metadata, the text tokenizer, the line-preserving feed writer, archive rotation and User-Agents (no I/O) |
 | `internal/store` | SQLite (pure Go) with FTS5 |
-| `internal/fetch` | conditional HTTP fetching |
+| `internal/fetch` | fetching over HTTP(S) (conditional), Gemini (with certificate pinning) and Gopher |
 | `internal/core` | sync, the in-memory index, threads, discovery and publishing |
 | `internal/media` | terminal probing and image rendering |
 | `internal/ui` | Bubble Tea models |
