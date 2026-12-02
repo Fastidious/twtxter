@@ -5,7 +5,7 @@ BIN       ?= bin
 APP       := twtxter
 PKG       := ./...
 # Version: the release tag (v1.2.3 gives 1.2.3) when HEAD is exactly at one,
-# otherwise the default in cmd/twtxter/main.go. Go records the git commit,
+# otherwise devVersion in cmd/twtxter/main.go. Go records the git commit,
 # which twtxter shows next to the version. Override with
 # `make build VERSION=1.2.3`.
 VERSION   ?= $(shell git describe --tags --exact-match 2>/dev/null | sed 's/^v//')

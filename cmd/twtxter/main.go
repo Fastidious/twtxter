@@ -9,7 +9,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -21,9 +23,43 @@ import (
 	"git.mills.io/fastidious/twtxter/internal/ui"
 )
 
-// version is the release version. Builds made at a release tag set it from
-// the tag (see the Makefile).
-var version = "0.1.0"
+// version is twtxter's version. Release builds set it from the tag (-X
+// main.version; see the Makefile and .goreleaser.yml). Otherwise run sets
+// it from the module version Go recorded when that is a release (go
+// install …@v0.1.1, or a build at a tag), else to devVersion.
+var version string
+
+// devVersion is the latest release. Builds made between releases report
+// it, next to their commit. scripts/release.sh refuses to tag a version
+// this doesn't name, so bump it in the commit that gets released.
+const devVersion = "0.1.0"
+
+// pseudoVersion matches the tail of a Go pseudo-version
+// (v0.1.1-0.20261202010023-0f99e0f7e878): a build between releases.
+var pseudoVersion = regexp.MustCompile(`\d{14}-[0-9a-f]{12}$`)
+
+// releaseVersion returns the release a module version names ("v0.1.1"
+// gives "0.1.1"), or false for a pseudo-version, a build with
+// uncommitted changes ("+dirty") or no version ("(devel)").
+func releaseVersion(v string) (string, bool) {
+	if !strings.HasPrefix(v, "v") || strings.Contains(v, "+") || pseudoVersion.MatchString(v) {
+		return "", false
+	}
+	return strings.TrimPrefix(v, "v"), true
+}
+
+// appVersion picks the version to report; see version.
+func appVersion() string {
+	if version != "" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		if v, ok := releaseVersion(bi.Main.Version); ok {
+			return v
+		}
+	}
+	return devVersion
+}
 
 // commit is the git commit the binary was built from, as Go records it,
 // with "-dirty" when there were uncommitted changes; "" when unknown.
@@ -59,6 +95,7 @@ func main() {
 }
 
 func run() error {
+	version = appVersion()
 	paths := config.DefaultPaths()
 	cfgPath := flag.String("config", paths.ConfigFile, "path to the config file")
 	debug := flag.Bool("debug", false, "write a debug log to the data directory")

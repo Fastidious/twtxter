@@ -87,6 +87,9 @@ if [ -z "$tag" ]; then
 	fi
 fi
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "a version looks like v1.2.3, not $tag"
+dev=$(sed -n 's/^const devVersion = "\(.*\)"$/\1/p' cmd/twtxter/main.go)
+[ "v$dev" = "$tag" ] ||
+	fail "cmd/twtxter/main.go's devVersion is \"$dev\"; set it to \"${tag#v}\" and commit that before releasing $tag"
 ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null || fail "$tag exists already"
 if [ -z "${NOTES:-}" ] && [ -f "docs/releases/$tag.md" ]; then
 	NOTES="docs/releases/$tag.md"

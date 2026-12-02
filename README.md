@@ -270,6 +270,8 @@ make release           # tag the next version, push the tag, publish the release
 make release TAG=v0.2.0
 ```
 
+Before releasing, set `devVersion` in `cmd/twtxter/main.go` to the new
+version and commit it; the script refuses to tag any other.
 `make release` runs from a clean `main` that matches origin, runs the
 tests, then makes and pushes the tag; goreleaser
 ([.goreleaser.yml](.goreleaser.yml)) builds the archives and publishes
