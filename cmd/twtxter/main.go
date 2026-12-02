@@ -134,7 +134,7 @@ func run() error {
 	var notes []string
 	switch {
 	case errors.Is(err, config.ErrNotExist) || err == nil && !cfg.Configured():
-		cfg, notes, err = ui.RunSetup(paths, nil)
+		cfg, notes, err = ui.RunSetup(paths, version)
 		if err != nil {
 			return err
 		}
@@ -144,6 +144,19 @@ func run() error {
 		}
 	case err != nil:
 		return err
+	}
+	// A feed file that went missing is fetched back from where it's
+	// published, never replaced by an empty one.
+	if _, err := os.Stat(cfg.Me.FeedFile); errors.Is(err, os.ErrNotExist) {
+		restored, ok, err := ui.RunRecover(cfg, version)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			fmt.Println("twtxter needs your feed file to start. Run twtxter again when you're ready.")
+			return nil
+		}
+		notes = append(notes, restored...)
 	}
 
 	// Opening twtxter stops the one syncing in the background (ctrl+z).

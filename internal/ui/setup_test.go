@@ -1,0 +1,327 @@
+package ui
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"git.mills.io/fastidious/twtxter/internal/config"
+	"git.mills.io/fastidious/twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/internal/media"
+)
+
+// feedServer serves body at /twtxt.txt with the given status, counting
+// requests.
+type feedServer struct {
+	*httptest.Server
+	status atomic.Int32
+	body   atomic.Value
+	hits   atomic.Int32
+}
+
+func newFeedServer(t *testing.T, status int, body string) *feedServer {
+	s := &feedServer{}
+	s.status.Store(int32(status))
+	s.body.Store(body)
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.hits.Add(1)
+		w.WriteHeader(int(s.status.Load()))
+		fmt.Fprint(w, s.body.Load().(string))
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func (s *feedServer) feedURL() string { return s.URL + "/twtxt.txt" }
+
+// drive delivers cmd's messages to m, as the runtime would, until nothing
+// is left or m quits. It reports whether m quit.
+func drive(m *setupModel, cmd tea.Cmd) (quit bool) {
+	if cmd == nil {
+		return false
+	}
+	switch msg := cmd().(type) {
+	case nil, setupTickMsg:
+		return false
+	case tea.QuitMsg:
+		return true
+	case tea.BatchMsg:
+		for _, c := range msg {
+			if drive(m, c) {
+				quit = true
+			}
+		}
+		return quit
+	default:
+		_, next := m.Update(msg)
+		return drive(m, next)
+	}
+}
+
+func press(m *setupModel, key string) bool {
+	var msg tea.KeyPressMsg
+	switch key {
+	case "enter":
+		msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "esc":
+		msg = tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "ctrl+s":
+		msg = tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
+	case "ctrl+n":
+		msg = tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl}
+	}
+	_, cmd := m.Update(msg)
+	return drive(m, cmd)
+}
+
+type setupFixture struct {
+	t     *testing.T
+	m     *setupModel
+	paths config.Paths
+	file  string
+}
+
+func newSetupFixture(t *testing.T) *setupFixture {
+	dir := t.TempDir()
+	paths := config.Paths{ConfigFile: filepath.Join(dir, "config", "config.toml")}
+	m := newSetup(paths, "test", nil)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	return &setupFixture{t: t, m: m, paths: paths, file: filepath.Join(dir, "feed", "twtxt.txt")}
+}
+
+// where fills in step 1 and continues.
+func (f *setupFixture) where(feedURL string) {
+	f.m.where.fields[0].input.SetValue(feedURL)
+	f.m.where.fields[1].input.SetValue(f.file)
+	press(f.m, "ctrl+s")
+}
+
+func (f *setupFixture) screen() string {
+	return strings.Join(strings.Fields(ansi.Strip(f.m.render())), " ")
+}
+
+func (f *setupFixture) feedFile() string {
+	b, err := os.ReadFile(f.file)
+	if err != nil {
+		return "<" + err.Error() + ">"
+	}
+	return string(b)
+}
+
+const existingFeed = "# nick = alice\n# url = %s\n# follow = bob https://bob.example/twtxt.txt\n\n2026-01-01T00:00:00Z\thello\n2026-01-02T00:00:00Z\tworld\n"
+
+// An existing published feed is imported over any scheme, and step 2 takes
+// the nick from it.
+func TestSetupImportsPublishedFeed(t *testing.T) {
+	f := newSetupFixture(t)
+	srv := newFeedServer(t, 200, "")
+	body := fmt.Sprintf(existingFeed, srv.feedURL())
+	srv.body.Store(body)
+
+	f.where(srv.feedURL())
+	if f.m.step != stepYou {
+		t.Fatalf("step %d after finding the feed; screen: %s", f.m.step, f.screen())
+	}
+	if got := f.m.you.fields[0].value(); got != "alice" {
+		t.Errorf("nick = %q, want the feed's", got)
+	}
+	if s := f.screen(); !strings.Contains(s, "Found your feed at") || !strings.Contains(s, "2 twts, 1 follow") || strings.Contains(s, "gives its URL") {
+		t.Errorf("step 2 screen: %s", s)
+	}
+	if !press(f.m, "ctrl+s") {
+		t.Fatalf("not done: %s", f.m.you.err)
+	}
+	if got := f.feedFile(); got != body {
+		t.Errorf("feed file = %q, want the published feed", got)
+	}
+	if f.m.result == nil || f.m.result.Me.Nick != "alice" || f.m.result.Me.URL != srv.feedURL() || f.m.result.Me.FeedFile != f.file {
+		t.Errorf("config: %+v", f.m.result)
+	}
+	if len(f.m.notes) != 1 || f.m.notes[0] != "Imported your published feed: 2 twts, 1 follow" {
+		t.Errorf("notes: %q", f.m.notes)
+	}
+}
+
+// A feed that names another URL says so: its twt hashes use that one.
+func TestSetupNotesOtherFeedURL(t *testing.T) {
+	f := newSetupFixture(t)
+	srv := newFeedServer(t, 200, fmt.Sprintf(existingFeed, "https://old.example/twtxt.txt"))
+	f.where(srv.feedURL())
+	if s := f.screen(); !strings.Contains(s, "Your feed gives its URL as https://old.example/twtxt.txt") {
+		t.Errorf("no URL note: %s", s)
+	}
+}
+
+// Nothing published there: a new feed is one key away.
+func TestSetupNewFeedWhenNothingPublished(t *testing.T) {
+	f := newSetupFixture(t)
+	srv := newFeedServer(t, 404, "")
+	f.where(srv.feedURL())
+	if f.m.step != stepProblem || !strings.Contains(f.screen(), "Nothing is published at") {
+		t.Fatalf("step %d: %s", f.m.step, f.screen())
+	}
+	press(f.m, "enter")
+	if f.m.step != stepYou || !strings.Contains(f.screen(), "Starting a new feed in") {
+		t.Fatalf("step %d: %s", f.m.step, f.screen())
+	}
+	f.m.you.fields[0].input.SetValue("dana")
+	if !press(f.m, "ctrl+s") {
+		t.Fatalf("not done: %s", f.m.you.err)
+	}
+	if got := f.feedFile(); !strings.Contains(got, "# nick = dana\n") || !strings.Contains(got, "# url = "+srv.feedURL()+"\n") {
+		t.Errorf("new feed file: %q", got)
+	}
+}
+
+// When the URL can't be read, a feed may be there: enter tries again, and
+// only ctrl+n starts a new one.
+func TestSetupUnreachableNeedsExplicitNewFeed(t *testing.T) {
+	f := newSetupFixture(t)
+	srv := newFeedServer(t, 503, "")
+	f.where(srv.feedURL())
+	if f.m.step != stepProblem || !strings.Contains(f.screen(), "Couldn't fetch") || !strings.Contains(f.screen(), "ctrl+n") {
+		t.Fatalf("step %d: %s", f.m.step, f.screen())
+	}
+	press(f.m, "enter")
+	if f.m.step != stepProblem || srv.hits.Load() != 2 {
+		t.Fatalf("enter didn't retry: step %d, %d requests", f.m.step, srv.hits.Load())
+	}
+	if _, err := os.Stat(f.file); !os.IsNotExist(err) {
+		t.Fatalf("a feed file was written: %v", err)
+	}
+
+	// It comes back on the next try.
+	srv.status.Store(200)
+	srv.body.Store(fmt.Sprintf(existingFeed, srv.feedURL()))
+	press(f.m, "enter")
+	if f.m.step != stepYou || f.m.src != srcPublished {
+		t.Fatalf("retry didn't find the feed: step %d", f.m.step)
+	}
+
+	// esc goes back; ctrl+n starts afresh from the problem screen.
+	press(f.m, "esc")
+	srv.status.Store(500)
+	press(f.m, "ctrl+s")
+	press(f.m, "ctrl+n")
+	if f.m.step != stepYou || f.m.src != srcNew {
+		t.Fatalf("ctrl+n: step %d, source %d", f.m.step, f.m.src)
+	}
+}
+
+// An existing local file is used as is, without fetching anything.
+func TestSetupUsesLocalFile(t *testing.T) {
+	f := newSetupFixture(t)
+	srv := newFeedServer(t, 200, "")
+	local := "# nick = carol\n\n2026-01-01T00:00:00Z\tmine\n"
+	os.MkdirAll(filepath.Dir(f.file), 0o755)
+	os.WriteFile(f.file, []byte(local), 0o644)
+
+	f.where(srv.feedURL())
+	if f.m.step != stepYou || f.m.you.fields[0].value() != "carol" || !strings.Contains(f.screen(), "Using") {
+		t.Fatalf("step %d: %s", f.m.step, f.screen())
+	}
+	if !press(f.m, "ctrl+s") {
+		t.Fatal(f.m.you.err)
+	}
+	if srv.hits.Load() != 0 || f.feedFile() != local {
+		t.Errorf("%d requests; feed file %q", srv.hits.Load(), f.feedFile())
+	}
+	if len(f.m.notes) != 1 || !strings.HasPrefix(f.m.notes[0], "Using your feed at ") {
+		t.Errorf("notes: %q", f.m.notes)
+	}
+}
+
+// A configured feed file that went missing is fetched back.
+func TestRecoverMissingFeedFile(t *testing.T) {
+	srv := newFeedServer(t, 200, "")
+	body := fmt.Sprintf(existingFeed, srv.feedURL())
+	srv.body.Store(body)
+	cfg := config.Default()
+	cfg.Me = config.Me{Nick: "alice", URL: srv.feedURL(), FeedFile: filepath.Join(t.TempDir(), "twtxt.txt")}
+
+	m := newSetup(config.Paths{}, "test", cfg)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	drive(m, m.Init())
+	if m.step != stepRestore {
+		t.Fatalf("step %d", m.step)
+	}
+	if !press(m, "enter") {
+		t.Fatal("not done")
+	}
+	if b, _ := os.ReadFile(cfg.Me.FeedFile); string(b) != body {
+		t.Errorf("restored %q", b)
+	}
+	if m.result != cfg || len(m.notes) != 1 || !strings.HasPrefix(m.notes[0], "Restored your feed from") {
+		t.Errorf("result %v, notes %q", m.result, m.notes)
+	}
+
+	// Nothing published either: a new feed, with the configured identity.
+	srv.status.Store(404)
+	os.Remove(cfg.Me.FeedFile)
+	m = newSetup(config.Paths{}, "test", cfg)
+	drive(m, m.Init())
+	if m.step != stepProblem {
+		t.Fatalf("step %d", m.step)
+	}
+	press(m, "enter")
+	if b, _ := os.ReadFile(cfg.Me.FeedFile); !strings.Contains(string(b), "# nick = alice\n") {
+		t.Errorf("new feed %q", b)
+	}
+
+	// Giving up leaves no file behind.
+	os.Remove(cfg.Me.FeedFile)
+	m = newSetup(config.Paths{}, "test", cfg)
+	drive(m, m.Init())
+	if !press(m, "esc") || m.result != nil {
+		t.Fatal("esc didn't give up")
+	}
+	if _, err := os.Stat(cfg.Me.FeedFile); !os.IsNotExist(err) {
+		t.Errorf("feed file written: %v", err)
+	}
+}
+
+// A publish held back by the safety check asks before going ahead.
+func TestPublishAnyway(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	h.app.hooksRunning++
+	h.app.onHook(core.HookResult{Change: core.Change{Action: "post", Summary: "posted"}, Err: &core.ShrinkError{Was: 120, Now: 3}})
+	c, ok := h.app.overlays[len(h.app.overlays)-1].(*confirmOverlay)
+	if !ok || c.title != "Publish anyway?" || c.yesSel {
+		t.Fatalf("overlay %+v", h.app.overlays[len(h.app.overlays)-1])
+	}
+	if !strings.Contains(c.text, "Posted locally, but not published") || !strings.Contains(c.text, "120") {
+		t.Errorf("text: %q", c.text)
+	}
+	if h.app.lastChange == nil || h.app.lastChange.Confirmed {
+		t.Errorf("retry would skip the check: %+v", h.app.lastChange)
+	}
+	var got *core.HookResult
+	var run func(tea.Cmd)
+	run = func(cmd tea.Cmd) {
+		if cmd == nil {
+			return
+		}
+		switch msg := cmd().(type) {
+		case tea.BatchMsg:
+			for _, c := range msg {
+				run(c)
+			}
+		case hookMsg:
+			r := core.HookResult(msg)
+			got = &r
+		}
+	}
+	run(c.run())
+	if got == nil || !got.Change.Confirmed {
+		t.Fatalf("publish anyway ran %+v", got)
+	}
+}

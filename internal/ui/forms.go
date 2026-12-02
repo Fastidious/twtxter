@@ -3,11 +3,9 @@ package ui
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
@@ -18,8 +16,6 @@ import (
 	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
 	"git.mills.io/fastidious/twtxter/internal/fetch"
-	"git.mills.io/fastidious/twtxter/internal/theme"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // field is one form field: a single-line input or a multi-line area.
@@ -342,177 +338,11 @@ func (a *App) openMetaEditor() tea.Cmd {
 	return nil
 }
 
-// First-run setup.
-
-type setupModel struct {
-	fm     *form
-	paths  config.Paths
-	cfg    *config.Config
-	result *config.Config
-	notes  []string
-	w, h   int
-	dark   bool
-	quit   bool
-}
-
-// RunSetup shows the first-run wizard and writes the config file. It
-// returns nil if the user cancelled.
-func RunSetup(paths config.Paths, notes []string) (*config.Config, []string, error) {
-	m := &setupModel{paths: paths, dark: true}
-	m.build()
-	p := tea.NewProgram(m)
-	if _, err := p.Run(); err != nil {
-		return nil, nil, err
-	}
-	if m.result == nil {
-		return nil, nil, nil
-	}
-	return m.result, m.notes, nil
-}
-
-func (m *setupModel) build() {
-	th := theme.Builtins["twtxter"]
-	p := th.Dark
-	if !m.dark {
-		p = th.Light
-	}
-	st := newStyles(p)
-	user := os.Getenv("USER")
-	home, _ := os.UserHomeDir()
-	defFile := filepath.Join(home, "twtxt", "twtxt.txt")
-	var vals []string
-	if m.fm != nil {
-		for _, f := range m.fm.fields {
-			vals = append(vals, f.value())
-		}
-	}
-	fm := &form{st: st, title: "Welcome to twtxter", width: 74}
-	fm.intro = "twtxt is a decentralised microblog made of plain text files. Let's set up yours. You can change all of this later in " + shortPath(m.paths.ConfigFile) + "."
-	fm.addInput("Your nick", "How you'd like to be called.", "nick", user)
-	fm.addInput("Your feed's public URL", "Where people fetch your twtxt.txt, e.g. https://example.com/twtxt.txt. It's also the base for your twt hashes, so pick the one you'll keep.", "https://example.com/twtxt.txt", "")
-	fm.addInput("Local feed file", "twtxter edits this file. Keep it in a folder of its own (like the default). If it doesn't exist, it's created, or downloaded from your public URL if you already have a feed.", defFile, shortPath(defFile))
-	fm.addInput("Publish command (optional)", "Runs after every change to upload your feed, e.g. rsync -az \"$TWTXTER_FEED_FILE\" me@host:/var/www/twtxt.txt  —  or a git commit && push.", "rsync -az \"$TWTXTER_FEED_FILE\" me@host:/var/www/twtxt.txt", "")
-	for i, v := range vals {
-		if i < len(fm.fields) {
-			fm.fields[i].input.SetValue(v)
-		}
-	}
-	fm.submit = m.submit
-	fm.start()
-	m.fm = fm
-}
-
+// shortPath shows p with "~" for the home folder.
 func shortPath(p string) string {
 	home, _ := os.UserHomeDir()
 	if home != "" && strings.HasPrefix(p, home) {
 		return "~" + strings.TrimPrefix(p, home)
 	}
 	return p
-}
-
-func (m *setupModel) submit(v []string) (tea.Cmd, string) {
-	nick, u, file, hook := v[0], v[1], config.ExpandHome(v[2]), v[3]
-	switch {
-	case nick == "" || strings.ContainsAny(nick, " \t"):
-		return nil, "Please choose a nick without spaces"
-	case !fetch.Supported(u):
-		return nil, "The feed URL must start with https:// (or http://, gemini://, gopher://)"
-	case file == "":
-		return nil, "Please choose where to keep your feed file"
-	}
-	if _, err := os.Stat(file); os.IsNotExist(err) {
-		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-			return nil, err.Error()
-		}
-		if b, ok := download(u); ok {
-			if err := os.WriteFile(file, b, 0o644); err != nil {
-				return nil, err.Error()
-			}
-			f := twtxt.ParseBytes(b)
-			m.notes = append(m.notes, fmt.Sprintf("Imported your published feed: %d twts, %d follows", len(f.Twts), len(f.Meta.Follows())))
-		} else {
-			ff := twtxt.LoadFeedFile([]byte("# twtxt feed of " + nick + " — https://twtxt.dev\n"))
-			ff.SetField("nick", nick)
-			ff.SetField("url", u)
-			if err := os.WriteFile(file, ff.Bytes(), 0o644); err != nil {
-				return nil, err.Error()
-			}
-			m.notes = append(m.notes, "Created "+shortPath(file))
-		}
-	}
-	me := config.Me{Nick: nick, URL: u, FeedFile: file}
-	if err := config.WriteNew(m.paths.ConfigFile, config.Me{Nick: nick, URL: u, FeedFile: shortPath(file)}, hook); err != nil {
-		return nil, err.Error()
-	}
-	cfg, _, err := config.Load(m.paths.ConfigFile)
-	if err != nil {
-		return nil, err.Error()
-	}
-	cfg.Me.FeedFile = me.FeedFile
-	m.result = cfg
-	return tea.Quit, ""
-}
-
-// download fetches an existing published feed.
-func download(u string) ([]byte, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, false
-	}
-	req.Header.Set("User-Agent", twtxt.ClientName)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, false
-	}
-	var b strings.Builder
-	buf := make([]byte, 32<<10)
-	for b.Len() < 10<<20 {
-		n, err := resp.Body.Read(buf)
-		b.Write(buf[:n])
-		if err != nil {
-			break
-		}
-	}
-	f := twtxt.ParseBytes([]byte(b.String()))
-	if len(f.Twts) == 0 && len(f.Meta.Fields) == 0 {
-		return nil, false
-	}
-	return []byte(b.String()), true
-}
-
-func (m *setupModel) Init() tea.Cmd { return tea.RequestBackgroundColor }
-
-func (m *setupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.w, m.h = msg.Width, msg.Height
-		return m, nil
-	case tea.BackgroundColorMsg:
-		if d := msg.IsDark(); d != m.dark {
-			m.dark = d
-			m.build()
-		}
-		return m, nil
-	case tea.KeyPressMsg:
-		if msg.String() == "ctrl+c" {
-			return m, tea.Quit
-		}
-	}
-	done, cmd := m.fm.update(msg)
-	if done && m.result == nil && cmd == nil {
-		return m, tea.Quit // cancelled
-	}
-	return m, cmd
-}
-
-func (m *setupModel) View() tea.View {
-	v := tea.NewView(lipgloss.Place(max(m.w, 1), max(m.h, 1), lipgloss.Center, lipgloss.Center, m.fm.view()))
-	v.AltScreen = true
-	return v
 }

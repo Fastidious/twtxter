@@ -3,6 +3,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -775,7 +776,11 @@ func (a *App) onHook(r core.HookResult) tea.Cmd {
 		}
 		what = strings.ToUpper(what[:1]) + what[1:]
 	}
+	var shrink *core.ShrinkError
 	switch {
+	case errors.As(r.Err, &shrink):
+		a.lastChange = &r.Change
+		return a.confirmShrink(r.Change, what, shrink)
 	case r.Skipped:
 		if what == "" {
 			return a.toast(toastWarn, "No publish hook configured ([publish] hook)")
@@ -806,6 +811,22 @@ func (a *App) onHook(r core.HookResult) tea.Cmd {
 		return a.toast(toastOK, "Feed published in "+took)
 	}
 	return a.toast(toastOK, what+" · feed published in "+took)
+}
+
+// confirmShrink asks before publishing a feed much smaller than the one
+// already published (see core.ShrinkError). what is the change saved
+// locally, as in onHook.
+func (a *App) confirmShrink(ch core.Change, what string, e *core.ShrinkError) tea.Cmd {
+	lead := "Not published"
+	if what != "" {
+		lead = what + " locally, but not published"
+	}
+	text := fmt.Sprintf("%s: your published feed has %d twts and follows, and publishing %s now would replace it with %d.\n\nIf you're starting over on purpose, publish anyway. If not, check that file first: twtxter publishes whatever is in it.",
+		lead, e.Was, shortPath(a.cfg.Me.FeedFile), e.Now)
+	return a.confirm("Publish anyway?", text, "Publish anyway", func() tea.Cmd {
+		ch.Confirmed = true
+		return a.runHook(ch)
+	})
 }
 
 // View renders the UI.
@@ -862,9 +883,10 @@ func (a *App) View() tea.View {
 	return v
 }
 
+var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
 func (a *App) spinner() string {
-	frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-	return frames[a.spinFrame%len(frames)]
+	return spinFrames[a.spinFrame%len(spinFrames)]
 }
 
 // layout computes pane widths for the current terminal size.

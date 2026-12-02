@@ -51,6 +51,13 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { st.Close() })
 	fx.svc = New(cfg, st, "test")
+	// Setup always creates the feed file; mutate refuses to without one.
+	if err := os.WriteFile(cfg.Me.FeedFile, []byte("# nick = me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A publish record, so the safety check doesn't fetch me.url (a host
+	// that doesn't exist). Safety check tests clear it.
+	fx.svc.setPublishedEntries(0)
 	return fx
 }
 

@@ -22,6 +22,9 @@ type Change struct {
 	Hash    string   // affected twt hash, if any
 	Files   []string // changed files (absolute paths)
 	Summary string   // human-readable description
+	// Confirmed skips the safety check (see ShrinkError): the user chose
+	// to publish anyway.
+	Confirmed bool
 }
 
 // HookResult is the outcome of running the publish hook.
@@ -42,6 +45,11 @@ var ErrEmpty = errors.New("nothing to post")
 func (s *Service) mutate(fn func(ff *twtxt.FeedFile) (Change, error)) (Change, error) {
 	s.ownMu.Lock()
 	defer s.ownMu.Unlock()
+	// Only setup creates the feed file. Writing one from nothing here would
+	// publish an empty feed over the real one.
+	if _, err := os.Stat(s.Cfg.Me.FeedFile); errors.Is(err, os.ErrNotExist) {
+		return Change{}, fmt.Errorf("your feed file %s is missing: quit and open twtxter again to restore it", s.Cfg.Me.FeedFile)
+	}
 	ff, err := s.LoadOwn()
 	if err != nil {
 		return Change{}, err
@@ -350,15 +358,28 @@ func (s *Service) RunHookWith(ctx context.Context, hook string, timeout time.Dur
 	}
 	feedDir := filepath.Dir(s.Cfg.Me.FeedFile)
 	workDir := feedDir
-	if BroadFeedDir(feedDir) {
-		// The feed sits directly in a folder with other things in it (your
-		// home folder, /): uploading "the feed's folder" would publish all
-		// of it. Refuse hooks that do so, and run the rest in an empty
-		// folder so relative paths like "./" can't reach it either.
-		if strings.Contains(hook, "TWTXTER_FEED_DIR") {
-			res.Err = fmt.Errorf("refusing to run: your feed is directly in %s, so $TWTXTER_FEED_DIR is that whole folder. Use $TWTXTER_FEED_FILE (or $TWTXTER_CHANGED_FILES) instead, or move your feed into its own folder", feedDir)
-			return res
-		}
+	broad := BroadFeedDir(feedDir)
+	// The feed sits directly in a folder with other things in it (your home
+	// folder, /): uploading "the feed's folder" would publish all of it.
+	// Refuse hooks that do so, and run the rest in an empty folder so
+	// relative paths like "./" can't reach it either.
+	if broad && strings.Contains(hook, "TWTXTER_FEED_DIR") {
+		res.Err = fmt.Errorf("refusing to run: your feed is directly in %s, so $TWTXTER_FEED_DIR is that whole folder. Use $TWTXTER_FEED_FILE (or $TWTXTER_CHANGED_FILES) instead, or move your feed into its own folder", feedDir)
+		return res
+	}
+	// Never replace the published feed with a much smaller one unasked.
+	var entries int
+	var err error
+	if ch.Confirmed {
+		entries, err = s.LocalEntries()
+	} else {
+		entries, err = s.checkShrink(ctx)
+	}
+	if err != nil {
+		res.Err = err
+		return res
+	}
+	if broad {
 		tmp, err := os.MkdirTemp("", "twtxter-hook-")
 		if err != nil {
 			res.Err = err
@@ -386,7 +407,7 @@ func (s *Service) RunHookWith(ctx context.Context, hook string, timeout time.Dur
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	cmd.WaitDelay = 2 * time.Second
-	err := cmd.Run()
+	err = cmd.Run()
 	res.Duration = time.Since(start)
 	res.Output = strings.TrimSpace(out.String())
 	if ctx.Err() == context.DeadlineExceeded {
@@ -395,6 +416,7 @@ func (s *Service) RunHookWith(ctx context.Context, hook string, timeout time.Dur
 	res.Err = err
 	if err == nil {
 		s.setUnpublished(false)
+		s.setPublishedEntries(entries)
 	}
 	return res
 }
