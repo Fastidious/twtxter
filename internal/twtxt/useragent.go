@@ -27,6 +27,12 @@ func FollowerUserAgent(version, feedURL, nick string) string {
 // AnonymousUserAgent is sent when fetching feeds the user does not follow
 // (discovery "peeks"), so the user does not appear as their follower.
 func AnonymousUserAgent(version string) string {
+	return ClientID(version)
+}
+
+// ClientID names this client and its version, "twtxter/0.3.0": the product
+// token of the User-Agent and the value of your feed's "# client" field.
+func ClientID(version string) string {
 	return ClientName + "/" + version
 }
 

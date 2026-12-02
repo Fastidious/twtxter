@@ -37,6 +37,8 @@ type HookResult struct {
 var ErrEmpty = errors.New("nothing to post")
 
 // mutate loads, edits and saves the local feed under the own-feed lock.
+// Every save also stamps "# client = twtxter/<version>", so the field names
+// the version that last wrote the feed and follows each upgrade.
 func (s *Service) mutate(fn func(ff *twtxt.FeedFile) (Change, error)) (Change, error) {
 	s.ownMu.Lock()
 	defer s.ownMu.Unlock()
@@ -47,6 +49,9 @@ func (s *Service) mutate(fn func(ff *twtxt.FeedFile) (Change, error)) (Change, e
 	ch, err := fn(ff)
 	if err != nil {
 		return ch, err
+	}
+	if s.Version != "" {
+		ff.SetField("client", twtxt.ClientID(s.Version))
 	}
 	if err := saveFile(s.Cfg.Me.FeedFile, ff.Bytes()); err != nil {
 		return ch, err

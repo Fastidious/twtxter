@@ -39,7 +39,7 @@ microblog made of plain text files. It is built with Bubble Tea v2.
 - **Feeds on the web, Gemini and Gopher:** follow `https://`, `gemini://` and `gopher://` feeds alike; avatars and images load from all three.
   - Gemini certificates are trusted on first use (see [Gemini certificates](#gemini-certificates)).
   - Neither protocol has conditional requests, so twtxter compares each download with the last one and skips the work when nothing changed.
-- **Your feed stays a plain file:** you post, reply, edit and delete, follow and unfollow (as `# follow` lines in your own feed), and edit metadata. A publish hook you choose uploads it after each change.
+- **Your feed stays a plain file:** you post, reply, edit and delete, follow and unfollow (as `# follow` lines in your own feed), and edit metadata. A publish hook you choose uploads it after each change. Each save also stamps `# client = twtxter/<version>`, so the field always names the version that last wrote your feed.
 - **Search** (FTS5), bookmarks, mutes, keyword and regex filters, and a grouped-by-conversation timeline (`g`).
 - **Configurable:** TOML config, every key remappable, five built-in themes plus custom ones, and light and dark detection.
 

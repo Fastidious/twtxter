@@ -36,3 +36,25 @@ func mustHash(t *testing.T, fx *fixture) string {
 	h, _ := twtxt.Hash(feed.HashURL(fx.svc.Cfg.Me.URL), feed.Twts[0].Created, feed.Twts[0].Text)
 	return h
 }
+
+// Every save stamps "# client" with the running version, replacing the
+// stamp an older version left rather than adding a second one.
+func TestClientFieldFollowsVersion(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	if _, err := fx.svc.Post(ctx, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	ff, _ := fx.svc.LoadOwn()
+	if got := ff.Parse().Meta.Get("client"); got != "twtxter/test" {
+		t.Fatalf("client = %q, want twtxter/test", got)
+	}
+	fx.svc.Version = "9.9.9"
+	if _, err := fx.svc.Post(ctx, "again"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(fx.svc.Cfg.Me.FeedFile)
+	if n := strings.Count(string(b), "# client = "); n != 1 || !strings.Contains(string(b), "# client = twtxter/9.9.9\n") {
+		t.Fatalf("want one client line for 9.9.9:\n%s", b)
+	}
+}
