@@ -16,7 +16,7 @@ microblog made of plain text files. It is built with Bubble Tea v2.
   - Archive Feeds, both reading `# prev` chains and rotating your own feed.
   - The deprecated Hash Tag, for rendering only.
 - **Inbox layout:** sidebar, a narrow list of compact rows (who, when, a short preview) and a wide reading pane where the full twt and its conversation open, like mail. It collapses to an icon rail below 140 columns and to one pane below 100.
-- **Threads as a hybrid tree:** replies follow the twtxt convention (the conversation's subject plus an @-mention of whom they answer), and twtxter uses that mention to nest each reply under the twt it answers, including replies written by other clients.
+- **Threads as a hybrid tree:** replies follow the twtxt convention (the conversation's subject plus an @-mention of whom they answer), and twtxter uses that mention to nest each reply under the twt it answers, including replies written by other clients. Your own replies (`r`) always sit under the twt you replied to, since twtxter remembers it; `R` branches off a sub-thread whose subject is that twt itself, so other clients nest it there too.
   - Replies are drawn with guide rails.
   - Branches deeper than four levels collapse into a row that you zoom into, with breadcrumbs.
   - `+`/`-` folds replies.

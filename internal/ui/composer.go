@@ -330,6 +330,10 @@ func (c *composer) submit(a *App, confirmed bool) tea.Cmd {
 	case composeEdit:
 		hash := c.to.Hash
 		return a.runChange(func(ctx context.Context) (core.Change, error) { return svc.Edit(ctx, hash, text, true) })
+	case composeReply:
+		a.draft = ""
+		to := c.to.Hash
+		return a.runChange(func(ctx context.Context) (core.Change, error) { return svc.PostReply(ctx, text, to) })
 	default:
 		a.draft = ""
 		return a.runChange(func(ctx context.Context) (core.Change, error) { return svc.Post(ctx, text) })

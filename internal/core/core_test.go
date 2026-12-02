@@ -341,3 +341,144 @@ func TestRepliesNestUnderAddressee(t *testing.T) {
 		}
 	}
 }
+
+// A reply to the conversation's starter goes under the starter's latest twt
+// that spoke to its author, however that twt was threaded; with none, it
+// stays at the top level.
+func TestRepliesToStarterNestUnderTheirAnswer(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	joe, ann := fx.url("/joe.txt"), fx.url("/ann.txt")
+	me := "https://me.example/twtxt.txt"
+	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	ts := func(m int) string { return twtxt.FormatTimestamp(now.Add(time.Duration(m) * time.Minute)) }
+	rootText := "Root question"
+	rootHash, _ := twtxt.Hash(joe, mustTS(t, ts(0)), rootText)
+	annText := "(#" + rootHash + ") @<joe " + joe + "> An answer"
+	annHash, _ := twtxt.Hash(ann, mustTS(t, ts(1)), annText)
+	// joe answers ann with ann's hash as the subject (as some clients do).
+	joeToAnn := "(#" + annHash + ") @<ann " + ann + "> LOL"
+	joeToAnnHash, _ := twtxt.Hash(joe, mustTS(t, ts(2)), joeToAnn)
+	joeToMe := "(#" + rootHash + ") @<me " + me + "> Hi me"
+	joeToMeHash, _ := twtxt.Hash(joe, mustTS(t, ts(3)), joeToMe)
+	annBack := "(#" + rootHash + ") @<joe " + joe + "> Answering back"
+	annBackHash, _ := twtxt.Hash(ann, mustTS(t, ts(4)), annBack)
+	fx.serve("/joe.txt", ts(0)+"\t"+rootText+"\n"+ts(2)+"\t"+joeToAnn+"\n"+ts(3)+"\t"+joeToMe+"\n")
+	fx.serve("/ann.txt", ts(1)+"\t"+annText+"\n"+ts(4)+"\t"+annBack+"\n")
+	fx.svc.Follow(ctx, "joe", joe)
+	fx.svc.Follow(ctx, "ann", ann)
+	fx.sync(false)
+	ix := fx.index()
+	if p := ix.Parent(ix.Lookup(annBackHash)); p == nil || p.Hash != joeToAnnHash {
+		t.Errorf("Parent(ann's answer back) = %v, want joe's LOL", p)
+	}
+
+	// "r" on joe's twt to me lands under it.
+	if _, err := fx.svc.Post(ctx, ReplyText(ix, ix.Lookup(joeToMeHash), false)+"Hi joe"); err != nil {
+		t.Fatal(err)
+	}
+	ix = fx.index()
+	for _, n := range ix.Thread(rootHash).Nodes {
+		if n.Twt != nil && strings.HasSuffix(n.Twt.Text, "Hi joe") {
+			if p := ix.Parent(n.Twt); p == nil || p.Hash != joeToMeHash {
+				t.Errorf("Parent(my reply) = %v, want joe's twt to me", p)
+			}
+			return
+		}
+	}
+	t.Error("my reply is not in the thread")
+}
+
+// "r" lands under the twt it was pressed on, even where the mention alone
+// would place it elsewhere: on your own twt (no mention) or on someone's
+// earlier twt when they wrote later ones. Edits keep the place.
+func TestReplyRemembersItsTwt(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	joe, ann := fx.url("/joe.txt"), fx.url("/ann.txt")
+	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	ts := func(m int) string { return twtxt.FormatTimestamp(now.Add(time.Duration(m) * time.Minute)) }
+	rootText := "Root question"
+	rootHash, _ := twtxt.Hash(joe, mustTS(t, ts(0)), rootText)
+	ann1 := "(#" + rootHash + ") @<joe " + joe + "> First answer"
+	ann1Hash, _ := twtxt.Hash(ann, mustTS(t, ts(1)), ann1)
+	ann2 := "(#" + rootHash + ") @<joe " + joe + "> Second answer"
+	fx.serve("/joe.txt", ts(0)+"\t"+rootText+"\n")
+	fx.serve("/ann.txt", ts(1)+"\t"+ann1+"\n"+ts(2)+"\t"+ann2+"\n")
+	fx.svc.Follow(ctx, "joe", joe)
+	fx.svc.Follow(ctx, "ann", ann)
+	fx.sync(false)
+	ix := fx.index()
+
+	toAnn1, err := fx.svc.PostReply(ctx, ReplyText(ix, ix.Lookup(ann1Hash), false)+"On your first", ann1Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix = fx.index()
+	toMine, err := fx.svc.PostReply(ctx, ReplyText(ix, ix.Lookup(toAnn1.Hash), false)+"And another thing", toAnn1.Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := func(ix *Index, hash string) string {
+		t.Helper()
+		tw := ix.Lookup(hash)
+		if tw == nil {
+			t.Fatalf("%s not indexed", hash)
+		}
+		if p := ix.Parent(tw); p != nil {
+			return p.Hash
+		}
+		return ""
+	}
+	ix = fx.index()
+	if p := parent(ix, toAnn1.Hash); p != ann1Hash {
+		t.Errorf("reply to ann's first twt is under %s, want %s", p, ann1Hash)
+	}
+	if p := parent(ix, toMine.Hash); p != toAnn1.Hash {
+		t.Errorf("reply to my own twt is under %s, want %s", p, toAnn1.Hash)
+	}
+
+	ed, err := fx.svc.Edit(ctx, toAnn1.Hash, ReplyText(ix, ix.Lookup(ann1Hash), false)+"On your very first", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix = fx.index()
+	if p := parent(ix, ed.Hash); p != ann1Hash {
+		t.Errorf("edited reply is under %s, want %s", p, ann1Hash)
+	}
+	if _, err := fx.svc.Delete(ctx, ed.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := fx.svc.Store.ReplyTos(); m[ed.Hash] != "" || m[toAnn1.Hash] != "" {
+		t.Errorf("deleted reply still remembered: %v", m)
+	}
+}
+
+// A reply to the starter (written without remembering its twt, as by
+// another client or an older twtxter) goes under the starter's latest
+// follow-up for everyone when that is newer than their twt to you.
+func TestReplyToStarterFollowsTheirFollowUp(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	joe := fx.url("/joe.txt")
+	me := "https://me.example/twtxt.txt"
+	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	ts := func(m int) string { return twtxt.FormatTimestamp(now.Add(time.Duration(m) * time.Minute)) }
+	rootText := "Finished a book"
+	rootHash, _ := twtxt.Hash(joe, mustTS(t, ts(0)), rootText)
+	toMe := "(#" + rootHash + ") @<me " + me + "> It's about a road trip"
+	followUp := "(#" + rootHash + ") Found a source for the film"
+	followUpHash, _ := twtxt.Hash(joe, mustTS(t, ts(2)), followUp)
+	fx.serve("/joe.txt", ts(0)+"\t"+rootText+"\n"+ts(1)+"\t"+toMe+"\n"+ts(2)+"\t"+followUp+"\n")
+	fx.svc.Follow(ctx, "joe", joe)
+	fx.sync(false)
+	ix := fx.index()
+	ch, err := fx.svc.Post(ctx, "(#"+rootHash+") @<joe "+joe+"> Thanks for sharing!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix = fx.index()
+	if p := ix.Parent(ix.Lookup(ch.Hash)); p == nil || p.Hash != followUpHash {
+		t.Errorf("Parent(my reply) = %v, want joe's follow-up", p)
+	}
+}

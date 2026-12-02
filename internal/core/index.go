@@ -45,6 +45,7 @@ type Index struct {
 
 	mentionsMe map[int64]bool
 	roots      map[int64]string
+	replyTo    map[string]string // your reply's hash -> the twt it answers
 }
 
 // BuildIndex loads the store into a new Index.
@@ -61,6 +62,10 @@ func (s *Service) BuildIndex() (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
+	replyTo, err := s.Store.ReplyTos()
+	if err != nil {
+		return nil, err
+	}
 	s.ownMu.Lock()
 	ff, _ := s.LoadOwn()
 	s.ownMu.Unlock()
@@ -73,6 +78,7 @@ func (s *Service) BuildIndex() (*Index, error) {
 		OwnURLs:    map[string]bool{},
 		OwnHashes:  map[string]bool{},
 		mutes:      mutes,
+		replyTo:    replyTo,
 		filters:    s.Cfg.Filters,
 		hideBot:    s.Cfg.UI.HideBots,
 		docs:       map[int64]*twtxt.Doc{},
@@ -370,27 +376,58 @@ func (ix *Index) Parent(t *store.Twt) *store.Twt {
 // carries the conversation's root hash as its subject and @-mentions the
 // person it answers; only branches carry another twt's hash. So a reply
 // whose subject is the root is placed under the latest earlier twt in that
-// conversation by the person it addresses. Replies addressing the
-// conversation's starter stay under the root, as do replies without an
-// addressee. Branch replies keep their explicit subject.
+// conversation by the person it addresses, unless it's one of yours that
+// remembers the twt it answers (see Service.PostReply).
+//
+// The conversation's starter is the exception, since a reply to them
+// usually answers the root itself. Such a reply goes under the starter's
+// latest earlier twt that was addressed to the reply's author (they spoke
+// to you, you answer back) or to no one in particular (a follow-up for
+// everyone), so not under one they addressed to someone else. Replies
+// without an addressee stay under the root. Branch replies keep their
+// explicit subject.
 func (ix *Index) inferParents(twts []*store.Twt) {
 	ix.parent = make(map[int64]string, len(twts))
 	ix.Children = map[string][]*store.Twt{}
-	latest := map[string]map[string]*store.Twt{} // root -> author URL -> latest twt so far
+	// who keys a feed URL; all of your own URLs are one person.
+	who := func(u string) string {
+		if u = twtxt.NormalizeFeedURL(u); ix.OwnURLs[u] {
+			return "\x00own"
+		}
+		return u
+	}
+	type pair struct{ from, to string }
+	latest := map[string]map[string]*store.Twt{} // root -> author -> latest twt so far
+	latestTo := map[string]map[pair]*store.Twt{} // root -> (author, addressee or "" for none) -> latest twt so far
 	for i := len(twts) - 1; i >= 0; i-- {        // oldest first
 		t := twts[i]
 		root := ix.roots[t.ID]
+		self := who(t.FeedURL)
+		var tos []string
+		for _, u := range addressees(t) {
+			if u = who(u); u != self {
+				tos = append(tos, u)
+			}
+		}
 		if t.Subject != "" && t.Subject != t.Hash {
 			p := t.Subject
-			if t.Subject == root {
-				if to := addressee(t); to != "" {
-					starter := ""
-					if rt := ix.Lookup(root); rt != nil {
-						starter = twtxt.NormalizeFeedURL(rt.FeedURL)
+			if answers := ix.replyTo[t.Hash]; answers != "" && t.Subject == root && t.FeedKind == store.KindOwn && ix.inConversation(answers, root) {
+				p = answers
+			} else if t.Subject == root && len(tos) > 0 {
+				to := tos[0]
+				starter := ""
+				if rt := ix.Lookup(root); rt != nil {
+					starter = who(rt.FeedURL)
+				}
+				c := latest[root][to]
+				if to == starter {
+					c = latestTo[root][pair{to, self}]
+					if o := latestTo[root][pair{to, ""}]; c == nil || o != nil && o.Created.After(c.Created) {
+						c = o
 					}
-					if c := latest[root][to]; to != starter && c != nil && c.Created.Before(t.Created) {
-						p = c.Hash
-					}
+				}
+				if c != nil && c.Created.Before(t.Created) {
+					p = c.Hash
 				}
 			}
 			ix.parent[t.ID] = p
@@ -399,23 +436,38 @@ func (ix *Index) inferParents(twts []*store.Twt) {
 		if t.Present || t.Archived {
 			if latest[root] == nil {
 				latest[root] = map[string]*store.Twt{}
+				latestTo[root] = map[pair]*store.Twt{}
 			}
-			latest[root][twtxt.NormalizeFeedURL(t.FeedURL)] = t
+			latest[root][self] = t
+			for _, to := range tos {
+				latestTo[root][pair{self, to}] = t
+			}
+			if len(tos) == 0 {
+				latestTo[root][pair{self, ""}] = t
+			}
 		}
 	}
 }
 
-// addressee is the feed a reply answers: the first @-mention in its
-// leading addressing ("(#subject) @<nick url> …") that isn't its author.
-func addressee(t *store.Twt) string {
-	prefix, _ := twtxt.SplitAddressing(t.Text)
-	self := twtxt.NormalizeFeedURL(t.FeedURL)
-	for _, m := range twtxt.MentionsOf(prefix) {
-		if u := twtxt.NormalizeFeedURL(m.URL); u != self {
-			return u
-		}
+// inConversation reports whether the twt hash belongs to the conversation
+// root, so a remembered parent can't move a reply out of its own.
+func (ix *Index) inConversation(hash, root string) bool {
+	if hash == root {
+		return true
 	}
-	return ""
+	p := ix.Lookup(hash)
+	return p != nil && ix.roots[p.ID] == root
+}
+
+// addressees are the feeds a reply answers: the @-mentions in its leading
+// addressing ("(#subject) @<nick url> …"), in order.
+func addressees(t *store.Twt) []string {
+	prefix, _ := twtxt.SplitAddressing(t.Text)
+	var out []string
+	for _, m := range twtxt.MentionsOf(prefix) {
+		out = append(out, m.URL)
+	}
+	return out
 }
 
 // Conversation is one row of the grouped timeline.
