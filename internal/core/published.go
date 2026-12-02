@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -80,22 +81,70 @@ func (s *Service) LocalEntries() (int, error) {
 	n := Entries(feed)
 	dir := filepath.Dir(s.Cfg.Me.FeedFile)
 	seen := map[string]bool{}
+	rel := "." // the folder of the file holding p, relative to dir
 	p, ok := feed.Meta.Prev()
 	for ok {
-		name := filepath.FromSlash(p.File)
-		if strings.Contains(p.File, "://") || !filepath.IsLocal(name) || seen[name] {
+		name, local := archivePath(rel, p)
+		if !local || seen[name] {
 			break
 		}
 		seen[name] = true
-		b, err := os.ReadFile(filepath.Join(dir, name))
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil {
 			break // only on the server, or gone: the chain ends here
 		}
 		arc := twtxt.ParseBytes(b)
 		n += len(arc.Twts)
+		rel = path.Dir(name)
 		p, ok = arc.Meta.Prev()
 	}
 	return n, nil
+}
+
+// archivePath is where the archive p names lives, relative to your feed's
+// folder (slash-separated), given the folder rel of the file naming it.
+// ok is false for archives elsewhere: another server, or outside the
+// folder.
+func archivePath(rel string, p twtxt.Prev) (string, bool) {
+	if p.File == "" || strings.Contains(p.File, "://") || strings.ContainsAny(p.File, "?#") {
+		return "", false
+	}
+	name := path.Join(rel, p.File)
+	return name, filepath.IsLocal(filepath.FromSlash(name))
+}
+
+// Archive is an archive feed fetched along a feed's "prev" chain.
+type Archive struct {
+	Name string // where it lives, relative to the feed's folder (slash-separated)
+	Body []byte
+	Twts int
+}
+
+// FetchArchives follows the Archive Feeds "prev" chain of feed, published
+// at feedURL, fetching up to max archives that live within the feed's
+// folder. It stops at the first archive it can't fetch and says why; the
+// error is nil when the chain simply ends.
+func FetchArchives(ctx context.Context, f *fetch.Fetcher, feedURL string, feed *twtxt.Feed, ua string, max int) ([]Archive, error) {
+	var out []Archive
+	seen := map[string]bool{}
+	base, rel := feedURL, "."
+	p, ok := feed.Meta.Prev()
+	for ok && len(out) < max {
+		name, local := archivePath(rel, p)
+		if !local || seen[name] {
+			break
+		}
+		seen[name] = true
+		u := twtxt.PrevURL(base, p)
+		pub := FetchPublished(ctx, f, u, ua)
+		if pub.State != Found {
+			return out, fmt.Errorf("%s: %w", name, pub.Err)
+		}
+		out = append(out, Archive{Name: name, Body: pub.Body, Twts: len(pub.Feed.Twts)})
+		base, rel = u, path.Dir(name)
+		p, ok = pub.Feed.Meta.Prev()
+	}
+	return out, nil
 }
 
 // shrinkMin is the fewest entries a publish must drop, besides more than

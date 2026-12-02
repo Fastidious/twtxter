@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,8 +70,8 @@ func (s *Service) mutate(fn func(ff *twtxt.FeedFile) (Change, error)) (Change, e
 	return ch, nil
 }
 
-// Post appends a new twt (rotating the feed into an archive if it grew past
-// archive.max_twts).
+// Post appends a new twt (and writes an archive of the oldest twts if the
+// feed grew past archive.max_twts).
 func (s *Service) Post(ctx context.Context, text string) (Change, error) {
 	text = twtxt.SanitizeText(text)
 	if text == "" {
@@ -86,11 +87,10 @@ func (s *Service) Post(ctx context.Context, text string) (Change, error) {
 		tw := ff.AppendTwt(now, text)
 		h, _ := twtxt.Hash(hashURL, tw.Created, tw.Text)
 		ch := Change{Action: "post", Hash: h, Summary: "posted"}
-		if s.Cfg.Archive.Enabled {
-			if f, ok := s.rotate(ff, hashURL); ok {
-				ch.Files = append(ch.Files, f)
-				ch.Summary = "posted (old twts archived)"
-			}
+		// Past archive.max_twts: write the archive, to be finished once
+		// it's online (see FinishArchive).
+		if path, ok := s.planArchive(ff, hashURL); ok {
+			ch.Files = append(ch.Files, path)
 		}
 		return ch, nil
 	})
@@ -109,30 +109,6 @@ func lastTwtTime(ff *twtxt.FeedFile) time.Time {
 		}
 	}
 	return last
-}
-
-// rotate moves old twts into an archive file next to the main feed.
-func (s *Service) rotate(ff *twtxt.FeedFile, hashURL string) (string, bool) {
-	dir := filepath.Dir(s.Cfg.Me.FeedFile)
-	date := time.Now().Format("2006-01-02")
-	name := ""
-	for n := 1; n < 100; n++ {
-		name = twtxt.ArchiveName(date, n)
-		if _, err := os.Stat(filepath.Join(dir, name)); errors.Is(err, os.ErrNotExist) {
-			break
-		}
-	}
-	trial := ff.Clone()
-	arc := trial.Rotate(s.Cfg.Archive.MaxTwts, s.Cfg.Archive.Keep, hashURL, name)
-	if arc == nil {
-		return "", false
-	}
-	path := filepath.Join(dir, name)
-	if err := saveFile(path, arc.Bytes()); err != nil {
-		return "", false // keep the main feed intact if the archive can't be written
-	}
-	ff.Lines = trial.Lines
-	return path, true
 }
 
 // OwnTwt finds one of your twts by hash.
@@ -388,6 +364,12 @@ func (s *Service) RunHookWith(ctx context.Context, hook string, timeout time.Dur
 		defer os.RemoveAll(tmp)
 		workDir = tmp
 	}
+	// An archive waiting to be published goes along with every publish
+	// until it's online.
+	files := ch.Files
+	if _, path := s.PendingArchive(); path != "" && !slices.Contains(files, path) {
+		files = append(files, path)
+	}
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -397,7 +379,7 @@ func (s *Service) RunHookWith(ctx context.Context, hook string, timeout time.Dur
 	cmd.Env = append(os.Environ(),
 		"TWTXTER_FEED_FILE="+s.Cfg.Me.FeedFile,
 		"TWTXTER_FEED_DIR="+filepath.Dir(s.Cfg.Me.FeedFile),
-		"TWTXTER_CHANGED_FILES="+strings.Join(ch.Files, "\n"),
+		"TWTXTER_CHANGED_FILES="+strings.Join(files, "\n"),
 		"TWTXTER_ACTION="+ch.Action,
 		"TWTXTER_TWT_HASH="+ch.Hash,
 		"GIT_TERMINAL_PROMPT=0", // never wait for credentials nobody can type

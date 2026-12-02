@@ -1,6 +1,7 @@
 package twtxt
 
 import (
+	"sort"
 	"strings"
 )
 
@@ -18,30 +19,35 @@ func ArchiveName(date string, n int) string {
 	return "twtxt-" + date + "-" + itoa(n) + ".txt"
 }
 
-// Rotate implements own-feed rotation per the Archive Feeds extension.
+// PlanArchive implements the first half of own-feed rotation per the Archive
+// Feeds extension: when the feed holds more than maxTwts twts, it returns an
+// archive feed with all but the newest keep of them, oldest first. The twts
+// are picked by timestamp, so a feed written newest first archives its old
+// twts too. The archive inherits the feed's identity fields (nick and every
+// url, so hashes stay stable) and its "prev" pointer, extending the linked
+// list of archives.
 //
-// When the main feed holds more than maxTwts twts, all but the newest keep
-// twts (in file order, which is append order for a main feed) move into a new
-// archive feed. The archive inherits the main feed's identity fields (nick and
-// every url, so hashes stay stable) and its previous "prev" pointer, forming a
-// linked list; the main feed's "prev" then points at the new archive, hinting
-// the hash of the archive's last twt.
-//
-// It returns the archive file contents, or nil when no rotation is needed.
-func (f *FeedFile) Rotate(maxTwts, keep int, hashURL, archiveName string) *FeedFile {
+// The feed itself is left as is: TrimArchived removes the archived twts
+// once the archive is published. It returns nil when no rotation is needed.
+func (f *FeedFile) PlanArchive(maxTwts, keep int, hashURL string) *FeedFile {
 	if keep < 0 {
 		keep = 0
 	}
-	var twtIdx []int
+	type lineTwt struct {
+		i int
+		t Twt
+	}
+	var twts []lineTwt
 	for i := range f.Lines {
-		if _, ok := f.TwtAt(i); ok {
-			twtIdx = append(twtIdx, i)
+		if t, ok := f.TwtAt(i); ok {
+			twts = append(twts, lineTwt{i, t})
 		}
 	}
-	if maxTwts <= 0 || len(twtIdx) <= maxTwts || len(twtIdx) <= keep {
+	if maxTwts <= 0 || len(twts) <= maxTwts || len(twts) <= keep {
 		return nil
 	}
-	move := twtIdx[:len(twtIdx)-keep]
+	sort.SliceStable(twts, func(a, b int) bool { return twts[a].t.Created.Before(twts[b].t.Created) })
+	move := twts[:len(twts)-keep]
 
 	meta := f.Parse().Meta
 	arc := &FeedFile{}
@@ -56,22 +62,38 @@ func (f *FeedFile) Rotate(maxTwts, keep int, hashURL, archiveName string) *FeedF
 		arc.Lines = append(arc.Lines, FormatMetadataLine("prev", p))
 	}
 	arc.Lines = append(arc.Lines, "")
-	for _, i := range move {
-		arc.Lines = append(arc.Lines, f.Lines[i])
+	for _, m := range move {
+		arc.Lines = append(arc.Lines, f.Lines[m.i])
 	}
+	return arc
+}
 
-	last, _ := f.TwtAt(move[len(move)-1])
-	lastHash, _ := Hash(hashURL, last.Created, last.Text)
-
-	moved := make(map[int]bool, len(move))
-	for _, i := range move {
-		moved[i] = true
+// TrimArchived implements the second half of rotation, once the archive
+// (named name, relative to the feed) is published: it removes the twts
+// archived in arc from the feed and points the feed's "prev" at the
+// archive, hinting the hash of its newest twt. Twts are matched by hash, so
+// twts posted, edited or deleted since PlanArchive are handled. It returns
+// how many twts it removed.
+func (f *FeedFile) TrimArchived(arc *FeedFile, hashURL, name string) int {
+	archived := map[string]bool{}
+	var newest Twt
+	for _, t := range arc.Parse().Twts {
+		h, _ := Hash(hashURL, t.Created, t.Text)
+		archived[h] = true
+		if !t.Created.Before(newest.Created) {
+			newest = t
+		}
 	}
+	removed := 0
 	kept := f.Lines[:0:0]
 	for i, l := range f.Lines {
-		if !moved[i] {
-			kept = append(kept, l)
+		if t, ok := f.TwtAt(i); ok {
+			if h, _ := Hash(hashURL, t.Created, t.Text); archived[h] {
+				removed++
+				continue
+			}
 		}
+		kept = append(kept, l)
 	}
 	// Collapse runs of blank lines left behind.
 	f.Lines = kept[:0:0]
@@ -81,9 +103,12 @@ func (f *FeedFile) Rotate(maxTwts, keep int, hashURL, archiveName string) *FeedF
 		}
 		f.Lines = append(f.Lines, l)
 	}
-	f.SetField("prev", lastHash+" "+archiveName)
+	if len(archived) > 0 {
+		lastHash, _ := Hash(hashURL, newest.Created, newest.Text)
+		f.SetField("prev", lastHash+" "+name)
+	}
 	for len(f.Lines) > 0 && strings.TrimSpace(f.Lines[len(f.Lines)-1]) == "" {
 		f.Lines = f.Lines[:len(f.Lines)-1]
 	}
-	return arc
+	return removed
 }

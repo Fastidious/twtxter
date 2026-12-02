@@ -54,12 +54,18 @@ const (
 
 const setupWidth = 74
 
+// maxArchives bounds the archives fetched along a feed's "prev" chain.
+const maxArchives = 100
+
 // checkedMsg is the outcome of looking for the feed.
 type checkedMsg struct {
 	gen   int
 	local *twtxt.Feed    // the local file, when it exists
 	err   error          // the local file exists but can't be read
 	pub   core.Published // otherwise, what the public URL holds
+
+	archives []core.Archive // the published feed's archives ("# prev")
+	archErr  error          // why the chain of archives stopped early
 }
 
 type setupTickMsg struct{}
@@ -82,6 +88,8 @@ type setupModel struct {
 	src          feedSource
 	feed         *twtxt.Feed    // the feed found; nil for a new one
 	body         []byte         // the published feed as fetched (srcPublished)
+	archives     []core.Archive // its archives, to store next to it
+	archErr      error          // why its chain of archives stopped early
 	nickFromFeed bool           // step 2's nick came from the feed's "# nick"
 	pub          core.Published // the last fetch, for the problem screen
 	gen          int            // tells the current check from cancelled ones
@@ -208,7 +216,7 @@ func (m *setupModel) startCheck() tea.Cmd {
 	m.gen++
 	gen, u, file := m.gen, m.url, m.file
 	ua := twtxt.AnonymousUserAgent(m.version)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	m.cancel = cancel
 	m.step = stepChecking
 	return tea.Batch(func() tea.Msg {
@@ -233,7 +241,7 @@ func (m *setupModel) tick() tea.Cmd {
 }
 
 // checkFeed looks for the feed: the local file when it exists, else the
-// one published at u.
+// one published at u, with its archives.
 func checkFeed(ctx context.Context, gen int, u, file, ua string) checkedMsg {
 	msg := checkedMsg{gen: gen}
 	b, err := os.ReadFile(file)
@@ -245,7 +253,11 @@ func checkFeed(ctx context.Context, gen int, u, file, ua string) checkedMsg {
 		msg.err = err
 		return msg
 	}
-	msg.pub = core.FetchPublished(ctx, fetch.New(20*time.Second, config.Default().Sync.MaxFeedBytes), u, ua)
+	f := fetch.New(20*time.Second, config.Default().Sync.MaxFeedBytes)
+	msg.pub = core.FetchPublished(ctx, f, u, ua)
+	if msg.pub.State == core.Found {
+		msg.archives, msg.archErr = core.FetchArchives(ctx, f, u, msg.pub.Feed, ua, maxArchives)
+	}
 	return msg
 }
 
@@ -265,6 +277,7 @@ func (m *setupModel) onChecked(msg checkedMsg) tea.Cmd {
 		return nil
 	case msg.local != nil:
 		m.src, m.feed, m.body = srcLocal, msg.local, nil
+		m.archives, m.archErr = nil, nil
 		if m.restore != nil { // it's back
 			m.result = m.restore
 			return tea.Quit
@@ -273,6 +286,7 @@ func (m *setupModel) onChecked(msg checkedMsg) tea.Cmd {
 		return nil
 	case msg.pub.State == core.Found:
 		m.src, m.feed, m.body = srcPublished, msg.pub.Feed, msg.pub.Body
+		m.archives, m.archErr = msg.archives, msg.archErr
 		if m.restore != nil {
 			m.step = stepRestore
 			return nil
@@ -288,6 +302,7 @@ func (m *setupModel) onChecked(msg checkedMsg) tea.Cmd {
 // startNew goes on with a new, empty feed.
 func (m *setupModel) startNew() tea.Cmd {
 	m.src, m.feed, m.body = srcNew, nil, nil
+	m.archives, m.archErr = nil, nil
 	if m.restore != nil {
 		return m.finishRestore()
 	}
@@ -330,10 +345,13 @@ func (m *setupModel) submitYou(v []string) (tea.Cmd, string) {
 	var note string
 	switch m.src {
 	case srcPublished:
+		if err := writeArchives(m.file, m.archives); err != nil {
+			return nil, err.Error()
+		}
 		if err := createFile(m.file, m.body); err != nil {
 			return nil, createError(m.file, err)
 		}
-		note = "Imported your published feed: " + counts(m.feed)
+		note = "Imported your published feed: " + counts(m.feed) + archiveSummary(m.archives)
 	case srcLocal:
 		note = "Using your feed at " + shortPath(m.file) + ": " + counts(m.feed)
 	default:
@@ -359,9 +377,13 @@ func (m *setupModel) submitYou(v []string) (tea.Cmd, string) {
 // configuration expects it.
 func (m *setupModel) finishRestore() tea.Cmd {
 	cfg := m.restore
-	b, note := m.body, "Restored your feed from "+m.url+": "+counts(m.feed)
+	b, note := m.body, "Restored your feed from "+m.url+": "+counts(m.feed)+archiveSummary(m.archives)
 	if m.src == srcNew {
 		b, note = newFeed(cfg.Me.Nick, cfg.Me.URL), "Created "+shortPath(m.file)+", a new feed"
+	}
+	if err := writeArchives(m.file, m.archives); err != nil {
+		m.err = err
+		return tea.Quit
 	}
 	switch err := createFile(m.file, b); {
 	case errors.Is(err, os.ErrExist):
@@ -401,6 +423,39 @@ func createError(path string, err error) string {
 	return err.Error()
 }
 
+// writeArchives stores a feed's archives where its "prev" chain names them,
+// next to feedFile, keeping any file already there.
+func writeArchives(feedFile string, arcs []core.Archive) error {
+	dir := filepath.Dir(feedFile)
+	for _, a := range arcs {
+		err := createFile(filepath.Join(dir, filepath.FromSlash(a.Name)), a.Body)
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// archiveSummary continues counts: ", and 2 archives with 1900 older twts".
+func archiveSummary(arcs []core.Archive) string {
+	if len(arcs) == 0 {
+		return ""
+	}
+	n := 0
+	for _, a := range arcs {
+		n += a.Twts
+	}
+	return fmt.Sprintf(", and %d %s with %d older %s", len(arcs), plural(len(arcs), "archive", "archives"), n, plural(n, "twt", "twts"))
+}
+
+// archiveNote explains archives that couldn't be fetched.
+func (m *setupModel) archiveNote() string {
+	if m.archErr == nil {
+		return ""
+	}
+	return "One of its archives couldn't be fetched (" + m.archErr.Error() + "): that one and any older ones stay on your server only."
+}
+
 // newFeed is the file a new feed starts as.
 func newFeed(nick, u string) []byte {
 	ff := twtxt.LoadFeedFile([]byte("# twtxt feed of " + nick + " — https://twtxt.dev\n"))
@@ -431,7 +486,10 @@ func (m *setupModel) foundText() string {
 	var s string
 	switch m.src {
 	case srcPublished:
-		s = fmt.Sprintf("✓ Found your feed at %s: %s. twtxter keeps a copy in %s and publishes from it.", hostOf(m.url), counts(m.feed), file)
+		s = fmt.Sprintf("✓ Found your feed at %s: %s%s. twtxter keeps a copy in %s and publishes from it.", hostOf(m.url), counts(m.feed), archiveSummary(m.archives), file)
+		if note := m.archiveNote(); note != "" {
+			s += "\n\n" + note
+		}
 	case srcLocal:
 		s = fmt.Sprintf("✓ Using %s: %s. twtxter edits it and publishes from it.", file, counts(m.feed))
 	default:
@@ -610,7 +668,10 @@ func (m *setupModel) render() string {
 		text, keys := m.problemText()
 		return modalWith(st, m.title(), para(text), keys, setupWidth)
 	case stepRestore:
-		text := fmt.Sprintf("%s is missing.\n\n✓ Found your published feed at %s: %s.\n\nSave it as %s?", shortPath(m.file), hostOf(m.url), counts(m.feed), shortPath(m.file))
+		text := fmt.Sprintf("%s is missing.\n\n✓ Found your published feed at %s: %s%s.\n\nSave it as %s?", shortPath(m.file), hostOf(m.url), counts(m.feed), archiveSummary(m.archives), shortPath(m.file))
+		if note := m.archiveNote(); note != "" {
+			text += "\n\n" + note
+		}
 		return modalWith(st, m.title(), para(text), "enter restore it · esc quit", setupWidth)
 	}
 	return m.where.view()

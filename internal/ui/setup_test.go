@@ -104,8 +104,10 @@ func (f *setupFixture) where(feedURL string) {
 	press(f.m, "ctrl+s")
 }
 
+// screen is the text on screen, without the box around it, as one line.
 func (f *setupFixture) screen() string {
-	return strings.Join(strings.Fields(ansi.Strip(f.m.render())), " ")
+	text := strings.NewReplacer("│", " ", "─", " ", "╭", " ", "╮", " ", "╰", " ", "╯", " ").Replace(ansi.Strip(f.m.render()))
+	return strings.Join(strings.Fields(text), " ")
 }
 
 func (f *setupFixture) feedFile() string {
@@ -323,5 +325,72 @@ func TestPublishAnyway(t *testing.T) {
 	run(c.run())
 	if got == nil || !got.Change.Confirmed {
 		t.Fatalf("publish anyway ran %+v", got)
+	}
+}
+
+// Importing a feed brings its archives along, where its "prev" chain names
+// them, keeping files already there.
+func TestSetupImportsArchives(t *testing.T) {
+	f := newSetupFixture(t)
+	files := map[string]string{
+		"/twtxt.txt":           "# nick = alice\n# prev = h2 archive/twtxt-2.txt\n\n2026-01-03T00:00:00Z\tnew\n",
+		"/archive/twtxt-2.txt": "# prev = h1 twtxt-1.txt\n\n2025-01-02T00:00:00Z\tolder\n2025-01-03T00:00:00Z\told\n",
+		"/archive/twtxt-1.txt": "2024-01-01T00:00:00Z\toldest\n",
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, ok := files[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, b)
+	}))
+	t.Cleanup(srv.Close)
+	dir := filepath.Dir(f.file)
+	os.MkdirAll(filepath.Join(dir, "archive"), 0o755)
+	os.WriteFile(filepath.Join(dir, "archive", "twtxt-1.txt"), []byte("2024-01-01T00:00:00Z\tmine\n"), 0o644)
+
+	f.where(srv.URL + "/twtxt.txt")
+	const summary = "1 twt, 0 follows, and 2 archives with 3 older twts"
+	if s := f.screen(); !strings.Contains(s, summary) {
+		t.Errorf("step 2: %s", s)
+	}
+	if !press(f.m, "ctrl+s") {
+		t.Fatal(f.m.you.err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "archive", "twtxt-2.txt")); string(b) != files["/archive/twtxt-2.txt"] {
+		t.Errorf("archive not imported: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "archive", "twtxt-1.txt")); string(b) != "2024-01-01T00:00:00Z\tmine\n" {
+		t.Errorf("local archive replaced: %q", b)
+	}
+	if len(f.m.notes) != 1 || f.m.notes[0] != "Imported your published feed: "+summary {
+		t.Errorf("notes: %q", f.m.notes)
+	}
+
+	// A chain that breaks says so, and imports what it could.
+	f = newSetupFixture(t)
+	delete(files, "/archive/twtxt-1.txt")
+	f.where(srv.URL + "/twtxt.txt")
+	if s := f.screen(); !strings.Contains(s, "1 archive with 2 older twts") || !strings.Contains(s, "archive/twtxt-1.txt") || !strings.Contains(s, "stay on your server") {
+		t.Errorf("broken chain: %s", s)
+	}
+}
+
+// An archive waiting to be published is mentioned once a session; a
+// finished one is published like any change.
+func TestArchiveWaiting(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	w := &core.ArchiveWaiting{Name: "twtxt-2026-12-02.txt", URL: "https://me.example/twtxt-2026-12-02.txt", Err: fmt.Errorf("HTTP 404")}
+	n := len(h.app.toasts)
+	h.app.onFinishArchive(finishArchiveMsg{err: w})
+	h.app.onFinishArchive(finishArchiveMsg{err: w})
+	if len(h.app.toasts) != n+1 || !strings.Contains(h.app.toasts[n].text, "twtxt-2026-12-02.txt is online") {
+		t.Fatalf("toasts: %+v", h.app.toasts[n:])
+	}
+	running := h.app.hooksRunning
+	if cmd := h.app.onFinishArchive(finishArchiveMsg{ch: core.Change{Action: "archive", Summary: "archived 8 old twts into x.txt"}}); cmd == nil || h.app.hooksRunning != running+1 {
+		t.Errorf("finished archive not published")
 	}
 }

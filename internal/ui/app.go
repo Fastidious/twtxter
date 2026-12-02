@@ -95,6 +95,10 @@ type App struct {
 	hookWarned   bool
 	ownMod       time.Time
 
+	// archiving: finishing an archive of old twts is under way;
+	// archiveWarned: the user was told one is waiting to be published.
+	archiving, archiveWarned bool
+
 	knownMentions map[int64]bool
 	firstIndex    bool
 	startTime     time.Time
@@ -358,6 +362,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case hookMsg:
 		cmds = append(cmds, a.onHook(core.HookResult(msg)))
+
+	case finishArchiveMsg:
+		cmds = append(cmds, a.onFinishArchive(msg))
 
 	case peekMsg:
 		cmds = append(cmds, a.reload())
@@ -762,10 +769,20 @@ func (a *App) runHook(ch core.Change) tea.Cmd {
 // ("Publish now", or a retry).
 const republish = "republished"
 
-// onHook reports how publishing your feed went. It's your feed that is
+// onHook reports how publishing your feed went, then finishes an archive
+// of old twts that was waiting for a publish.
+func (a *App) onHook(r core.HookResult) tea.Cmd {
+	cmd := a.hookToast(r)
+	if r.Err == nil {
+		return tea.Batch(cmd, a.finishArchive())
+	}
+	return cmd
+}
+
+// hookToast reports how publishing your feed went. It's your feed that is
 // published, also after a follow or a metadata edit (both live in it), so
 // the toast says so rather than "Followed lyse · published".
-func (a *App) onHook(r core.HookResult) tea.Cmd {
+func (a *App) hookToast(r core.HookResult) tea.Cmd {
 	a.hooksRunning--
 	// what changed, as in "Followed lyse"; "" for a plain publish.
 	what := ""
@@ -811,6 +828,51 @@ func (a *App) onHook(r core.HookResult) tea.Cmd {
 		return a.toast(toastOK, "Feed published in "+took)
 	}
 	return a.toast(toastOK, what+" · feed published in "+took)
+}
+
+// finishArchiveMsg is the outcome of core.FinishArchive.
+type finishArchiveMsg struct {
+	ch  core.Change
+	err error
+}
+
+// finishArchive completes the archive of old twts waiting to be published,
+// if it's online now (see core.FinishArchive).
+func (a *App) finishArchive() tea.Cmd {
+	if a.archiving {
+		return nil
+	}
+	if name, _ := a.svc.PendingArchive(); name == "" {
+		return nil
+	}
+	a.archiving = true
+	svc := a.svc
+	return func() tea.Msg {
+		ch, err := svc.FinishArchive(context.Background())
+		return finishArchiveMsg{ch, err}
+	}
+}
+
+func (a *App) onFinishArchive(msg finishArchiveMsg) tea.Cmd {
+	a.archiving = false
+	var waiting *core.ArchiveWaiting
+	switch {
+	case errors.As(msg.err, &waiting):
+		if a.archiveWarned {
+			return nil
+		}
+		a.archiveWarned = true
+		how := "Have your publish command upload it too ($TWTXTER_CHANGED_FILES lists it)"
+		if strings.TrimSpace(a.cfg.Publish.Hook) == "" {
+			how = "Upload it next to your feed"
+		}
+		return a.toast(toastWarn, fmt.Sprintf("Archiving old twts waits until %s is online. %s, or turn archiving off ([archive] enabled = false).", waiting.URL, how))
+	case msg.err != nil:
+		return a.toast(toastErr, "Archiving old twts failed: "+msg.err.Error())
+	case msg.ch.Action == "":
+		return nil
+	}
+	return a.onChange(changeMsg{msg.ch, nil})
 }
 
 // confirmShrink asks before publishing a feed much smaller than the one

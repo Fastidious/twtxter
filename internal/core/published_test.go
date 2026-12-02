@@ -172,11 +172,13 @@ func TestSafetyCheckFetchesPublishedOnce(t *testing.T) {
 	}
 }
 
-// Rotating old twts into an archive isn't losing them.
+// Archiving old twts isn't losing them.
 func TestSafetyCheckCountsArchives(t *testing.T) {
 	fx := newFixture(t) // archive.max_twts = 10, keep = 3
+	fx.svc.Cfg.Me.URL = fx.url("/twtxt.txt")
+	fx.svc.setPublishedEntries(0)
 	ctx := context.Background()
-	for i := range 10 {
+	for i := range 11 {
 		if _, err := fx.svc.Post(ctx, fmt.Sprintf("twt %d", i)); err != nil {
 			t.Fatal(err)
 		}
@@ -184,16 +186,15 @@ func TestSafetyCheckCountsArchives(t *testing.T) {
 	if res, _ := fx.publish(Change{Action: "post"}); res.Err != nil {
 		t.Fatal(res.Err)
 	}
-	ch, err := fx.svc.Post(ctx, "the one that rotates")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ch.Files) != 2 {
-		t.Fatalf("no rotation: %v", ch.Files)
+	name, path := fx.svc.PendingArchive()
+	fx.serve("/"+name, read(t, path))
+	ch, err := fx.svc.FinishArchive(ctx)
+	if err != nil || ch.Action != "archive" {
+		t.Fatalf("finish archive: %+v %v", ch, err)
 	}
 	res, ran := fx.publish(ch)
 	if res.Err != nil || !ran {
-		t.Fatalf("publish after rotation: err %v, hook ran %v", res.Err, ran)
+		t.Fatalf("publish after archiving: err %v, hook ran %v", res.Err, ran)
 	}
 	if n, _ := fx.svc.publishedEntries(); n != 11 {
 		t.Errorf("record = %d, want 11 (3 in the feed, 8 in its archive)", n)

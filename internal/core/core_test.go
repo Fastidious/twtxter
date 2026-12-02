@@ -247,32 +247,6 @@ func TestEndToEnd(t *testing.T) {
 	}
 }
 
-func TestRotationOnPost(t *testing.T) {
-	fx := newFixture(t)
-	ctx := context.Background()
-	for i := 0; i < 11; i++ {
-		if _, err := fx.svc.Post(ctx, "twt"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ff, _ := fx.svc.LoadOwn()
-	feed := ff.Parse()
-	if len(feed.Twts) != 3 {
-		t.Fatalf("main feed has %d twts", len(feed.Twts))
-	}
-	p, ok := feed.Meta.Prev()
-	if !ok {
-		t.Fatalf("no prev")
-	}
-	arc, err := os.ReadFile(filepath.Join(fx.dir, p.File))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := len(twtxt.ParseBytes(arc).Twts); n != 8 {
-		t.Errorf("archive has %d twts", n)
-	}
-}
-
 func TestMissingRoot(t *testing.T) {
 	fx := newFixture(t)
 	ctx := context.Background()

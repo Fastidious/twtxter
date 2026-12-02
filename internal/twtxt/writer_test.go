@@ -95,33 +95,77 @@ func TestAppendToEmptyAndMetadataOnly(t *testing.T) {
 }
 
 func TestRotate(t *testing.T) {
+	const hashURL = "https://me.example/twtxt.txt"
 	f := LoadFeedFile([]byte("# nick = me\n# url = https://me.example/twtxt.txt\n# prev = aaaaaaa twtxt-old.txt\n"))
 	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i := 0; i < 10; i++ {
 		f.AppendTwt(base.Add(time.Duration(i)*time.Hour), fmt.Sprintf("twt %d", i))
 	}
-	if f.Rotate(20, 3, "https://me.example/twtxt.txt", "x.txt") != nil {
+	if f.PlanArchive(20, 3, hashURL) != nil {
 		t.Fatalf("rotated below threshold")
 	}
-	arc := f.Rotate(8, 3, "https://me.example/twtxt.txt", "twtxt-2025-01-01.txt")
+	before := len(f.Lines)
+	arc := f.PlanArchive(8, 3, hashURL)
 	if arc == nil {
 		t.Fatalf("no rotation")
 	}
-	main, a := f.Parse(), arc.Parse()
-	if len(main.Twts) != 3 || len(a.Twts) != 7 {
-		t.Fatalf("main %d archive %d", len(main.Twts), len(a.Twts))
+	if len(f.Lines) != before {
+		t.Fatalf("planning changed the feed")
 	}
-	if a.Meta.Get("prev") != "aaaaaaa twtxt-old.txt" || a.HashURL("") != "https://me.example/twtxt.txt" {
+	a := arc.Parse()
+	if len(a.Twts) != 7 || a.Twts[0].Text != "twt 0" || a.Twts[6].Text != "twt 6" {
+		t.Fatalf("archive twts = %+v", a.Twts)
+	}
+	if a.Meta.Get("prev") != "aaaaaaa twtxt-old.txt" || a.HashURL("") != hashURL {
 		t.Errorf("archive meta = %+v", a.Meta)
 	}
+
+	// A twt posted while the archive was being published stays.
+	f.AppendTwt(base.Add(20*time.Hour), "twt 20")
+	if n := f.TrimArchived(arc, hashURL, "twtxt-2025-01-01.txt"); n != 7 {
+		t.Errorf("trimmed %d twts, want 7", n)
+	}
+	main := f.Parse()
+	var kept []string
+	for _, tw := range main.Twts {
+		kept = append(kept, tw.Text)
+	}
+	if strings.Join(kept, ",") != "twt 7,twt 8,twt 9,twt 20" {
+		t.Errorf("main keeps %v", kept)
+	}
 	last := a.Twts[len(a.Twts)-1]
-	h, _ := Hash("https://me.example/twtxt.txt", last.Created, last.Text)
+	h, _ := Hash(hashURL, last.Created, last.Text)
 	p, ok := main.Meta.Prev()
 	if !ok || p.Hash != h || p.File != "twtxt-2025-01-01.txt" {
 		t.Errorf("main prev = %+v, want hash %s", p, h)
 	}
 	if got := PrevURL("https://me.example/feeds/twtxt.txt", p); got != "https://me.example/feeds/twtxt-2025-01-01.txt" {
 		t.Errorf("PrevURL = %s", got)
+	}
+}
+
+// A feed written newest first archives its oldest twts, not its first lines.
+func TestRotateNewestFirst(t *testing.T) {
+	const hashURL = "https://me.example/twtxt.txt"
+	var b strings.Builder
+	b.WriteString("# nick = me\n\n")
+	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 9; i >= 0; i-- {
+		b.WriteString(FormatTwtLine(base.Add(time.Duration(i)*time.Hour), fmt.Sprintf("twt %d", i)) + "\n")
+	}
+	f := LoadFeedFile([]byte(b.String()))
+	arc := f.PlanArchive(8, 3, hashURL)
+	a := arc.Parse()
+	if len(a.Twts) != 7 || a.Twts[0].Text != "twt 0" || a.Twts[6].Text != "twt 6" {
+		t.Fatalf("archive twts = %+v", a.Twts)
+	}
+	f.TrimArchived(arc, hashURL, "twtxt-2025-01-01.txt")
+	var kept []string
+	for _, tw := range f.Parse().Twts {
+		kept = append(kept, tw.Text)
+	}
+	if strings.Join(kept, ",") != "twt 9,twt 8,twt 7" {
+		t.Errorf("main keeps %v", kept)
 	}
 }
 

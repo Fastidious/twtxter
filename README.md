@@ -66,8 +66,9 @@ twtxter
 The first run asks for your feed's public URL and where to keep your local
 `twtxt.txt`, then looks for your feed. An existing local file is used as is.
 Otherwise, if you already publish a feed at that URL (over https, http, Gemini
-or Gopher), twtxter imports it so your twts and follows carry over, and takes
-your nick from it. Then it asks for your nick and an optional publish command.
+or Gopher), twtxter imports it so your twts and follows carry over, along with
+its archives (its `# prev` chain), and takes your nick from it. Then it asks for
+your nick and an optional publish command.
 
 A new, empty feed is offered straight away only when the server says nothing is
 published at the URL. When the URL can't be read (offline, a timeout, an error
@@ -75,7 +76,8 @@ page), twtxter tries again on `enter` and starts a new feed only on `ctrl+n`,
 since publishing it would replace a feed that's there.
 
 If your feed file goes missing later (say, you copied your config to another
-machine), twtxter fetches it back from your public URL before it starts.
+machine), twtxter fetches it back from your public URL, archives included,
+before it starts.
 
 Flags: `--config path`, `--debug` (writes `debug.log` to the data directory), `--version`.
 
@@ -96,6 +98,8 @@ Your local `twtxt.txt` is the source of truth. Every change does three things:
 2. **Runs your `[publish] hook`** with `sh -c`, in the feed's directory.
 3. **Shows the result:** while it runs, the status bar shows `publishing…`. A failure shows the command's output, and `⇡ unpublished` stays until a publish succeeds (`P` retries).
 
+**Archiving:** when your feed grows past `archive.max_twts`, a post writes its oldest twts into `twtxt-YYYY-MM-DD.txt` next to it, and every publish lists that file in `$TWTXTER_CHANGED_FILES` until it's online. Only once the archive is at its public URL does twtxter remove those twts from your feed, point `# prev` at it and publish again, so your published feed never links to an archive that isn't there. With a command that uploads just the feed file, archiving waits (and says so once a session); upload the folder or the changed files instead.
+
 **Safety check:** twtxter won't replace your published feed with a much smaller one without asking. Before running the hook, it compares your local feed (twts, follows, and the twts in archives next to it) with what it last published. If publishing would drop more than half of it (and at least 5 entries), it asks "Publish anyway?" instead. With no record of a publish yet (a new install, another machine, a changed URL), it fetches your published feed once to compare against.
 
 The hook gets these environment variables:
@@ -112,7 +116,7 @@ Recipes:
 
 ```toml
 [publish]
-# upload just the feed file
+# upload just the feed file (archiving then waits: see Archiving above)
 hook = 'rsync -az "$TWTXTER_FEED_FILE" me@example.com:/var/www/twtxt.txt'
 
 # when the feed has a folder of its own: sync the folder (archives included)
@@ -222,7 +226,7 @@ terminal window's or tmux pane's only command.
 | `notify.toast`, `notify.terminal` | `true`, `"auto"` | terminal: `osc9`, `osc777`, `osc99`, `bell`, `off` |
 | `discovery.peek` | `true` | anonymously fetch feeds that mention you or that your follows talk to |
 | `discovery.peek_interval`, `discovery.max_peek_feeds` | `"1h"`, `200` | |
-| `archive.enabled`, `archive.max_twts`, `archive.keep` | `true`, `1000`, `100` | rotate your feed into `twtxt-YYYY-MM-DD.txt` archives |
+| `archive.enabled`, `archive.max_twts`, `archive.keep` | `true`, `1000`, `100` | move your oldest twts into `twtxt-YYYY-MM-DD.txt` archives, once they're published (see Archiving) |
 
 Filters hide or dim twts:
 
