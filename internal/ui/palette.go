@@ -8,9 +8,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 
-	"twtxter/internal/store"
-	"twtxter/internal/theme"
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/theme"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // The command palette lists what you can do right now, grouped by task.

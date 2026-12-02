@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"twtxter/internal/store"
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // Change describes a mutation of your feed that must be published.

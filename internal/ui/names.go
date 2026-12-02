@@ -6,7 +6,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/store"
 )
 
 // Nicks aren't unique in twtxt: two people may both be "xuu". Names are

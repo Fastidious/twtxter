@@ -7,8 +7,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"twtxter/internal/core"
-	"twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/internal/store"
 )
 
 type viewKind int

@@ -15,10 +15,10 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"twtxter/internal/config"
-	"twtxter/internal/core"
-	"twtxter/internal/theme"
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/config"
+	"git.mills.io/fastidious/twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/internal/theme"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // field is one form field: a single-line input or a multi-line area.

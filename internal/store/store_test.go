@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 func incoming(t *testing.T, hashURL, ts, text string) IncomingTwt {

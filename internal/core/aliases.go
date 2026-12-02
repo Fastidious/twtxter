@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"twtxter/internal/store"
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // One feed can be known by several URLs: http and https, a raw mirror on a

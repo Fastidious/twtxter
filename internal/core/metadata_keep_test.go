@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // Regression: saving feed metadata must never drop twts.

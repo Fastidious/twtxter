@@ -10,8 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"twtxter/internal/config"
-	"twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/internal/config"
+	"git.mills.io/fastidious/twtxter/internal/core"
 )
 
 // Publishing settings: edit the publish hook from the TUI, test it for real,

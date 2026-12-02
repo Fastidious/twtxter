@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"twtxter/internal/core"
-	"twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/internal/store"
 )
 
 // item is a row of the main list.

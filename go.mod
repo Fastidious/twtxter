@@ -1,4 +1,4 @@
-module twtxter
+module git.mills.io/fastidious/twtxter
 
 go 1.27.4
 

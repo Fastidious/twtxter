@@ -16,12 +16,12 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"twtxter/internal/config"
-	"twtxter/internal/core"
-	"twtxter/internal/fixtures"
-	"twtxter/internal/media"
-	"twtxter/internal/store"
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/config"
+	"git.mills.io/fastidious/twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/internal/fixtures"
+	"git.mills.io/fastidious/twtxter/internal/media"
+	"git.mills.io/fastidious/twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 type harness struct {

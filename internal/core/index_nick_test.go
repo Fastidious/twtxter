@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"twtxter/internal/store"
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 func nickIndex(feeds ...*store.Feed) *Index {

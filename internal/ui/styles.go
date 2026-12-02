@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"twtxter/internal/theme"
+	"git.mills.io/fastidious/twtxter/internal/theme"
 )
 
 // styles are the lipgloss styles derived from the active palette.

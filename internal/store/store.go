@@ -14,7 +14,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // FeedKind distinguishes the user's own feed, followed feeds and "peek"

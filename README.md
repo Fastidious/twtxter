@@ -47,10 +47,16 @@ Download the archive for your system from the
 Linux, amd64 and arm64), check it against the checksums file, and put
 `twtxter` on your PATH. The macOS binaries are signed and notarised.
 
-Or build it from source:
+Or install it with Go 1.27.4 or later:
 
 ```sh
-make install    # or: make build, which puts the binary in bin/twtxter (Go 1.27+)
+go install git.mills.io/fastidious/twtxter/cmd/twtxter@latest
+```
+
+Or build it from a clone:
+
+```sh
+make install    # or: make build, which puts the binary in bin/twtxter
 twtxter
 ```
 

@@ -10,9 +10,9 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"twtxter/internal/media"
-	"twtxter/internal/theme"
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/media"
+	"git.mills.io/fastidious/twtxter/internal/theme"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // overlay is a modal layer on top of the panes.

@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // Server serves the fixture feeds.

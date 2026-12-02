@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"twtxter/internal/store"
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // discoverPeeks registers "peek" feeds: feeds that your follows mention in

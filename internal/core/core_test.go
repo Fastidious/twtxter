@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"twtxter/internal/config"
-	"twtxter/internal/store"
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/config"
+	"git.mills.io/fastidious/twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 type fixture struct {

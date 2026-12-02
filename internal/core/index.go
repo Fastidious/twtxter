@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"twtxter/internal/config"
-	"twtxter/internal/store"
-	"twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/internal/config"
+	"git.mills.io/fastidious/twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // Index is an immutable in-memory snapshot of everything twtxter knows,

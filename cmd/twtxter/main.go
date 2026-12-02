@@ -14,11 +14,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"twtxter/internal/config"
-	"twtxter/internal/core"
-	"twtxter/internal/media"
-	"twtxter/internal/store"
-	"twtxter/internal/ui"
+	"git.mills.io/fastidious/twtxter/internal/config"
+	"git.mills.io/fastidious/twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/internal/media"
+	"git.mills.io/fastidious/twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/ui"
 )
 
 // version is the release version. Builds made at a release tag set it from

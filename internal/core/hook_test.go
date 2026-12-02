@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/store"
 )
 
 // A feed kept directly in the home folder must never get the whole home
