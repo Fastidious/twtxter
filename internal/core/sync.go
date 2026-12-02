@@ -275,11 +275,18 @@ func (s *Service) fetchFeed(ctx context.Context, f *store.Feed) SyncEvent {
 	}
 	state.NextFetch = time.Now().Add(s.interval(f, parsed.Meta))
 	_ = s.Store.RecordFetch(f.ID, state)
-	if f.Kind == store.KindPeek && f.LastOK.IsZero() {
-		// First look at a peek feed: its back catalogue is not news, except
-		// recent twts that mention you or reply to you.
+	if f.LastOK.IsZero() {
+		// A feed's first fetch: its back catalogue is not news, except
+		// recent twts that mention you or reply to you. That holds for feeds
+		// you follow too (imported with your feed, or just followed): their
+		// history is in their feed view, not your inbox.
 		s.markBacklogRead(up.New)
-		up.New = nil
+		if f.Kind == store.KindPeek {
+			// Nor is it news to the interface. A followed feed's twts still
+			// count as new, so the timeline fills in as the first sync goes
+			// and discovery looks at what they brought.
+			up.New = nil
+		}
 	}
 	ev.New = up.New
 	return ev

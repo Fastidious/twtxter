@@ -30,7 +30,7 @@ microblog made of plain text files. It is built with Bubble Tea v2.
   - Other terminals: half-block rendering.
   - The image viewer (`i`) uses iTerm2 or Sixel where the terminal supports them.
   - Feeds without an avatar get a generated pixel-art one (a silhouette in the author's colors), drawn the same way as real avatars so they all look alike.
-- **Unread tracking:** read state persists, and a "N new since you left" divider marks where you stopped. `␣` jumps to the next unread twt.
+- **Unread tracking:** read state persists, and a "N new since you left" divider marks where you stopped. `␣` jumps to the next unread twt. A feed's history isn't news: when twtxter first fetches a feed (one you follow, or one it peeks at), only its replies to you and mentions of you from the last 7 days start unread.
 - **Mentions** from any feed, including feeds you don't follow. Alerts appear as toasts and terminal notifications (OSC 9, 777 or 99, or a bell).
 - **Discovery:**
   - Feeds your follows follow are suggested, ranked by how many of your follows share them.
