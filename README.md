@@ -247,3 +247,7 @@ The code is organised by layer:
 | `internal/core` | sync, the in-memory index, threads, discovery and publishing |
 | `internal/media` | terminal probing and image rendering |
 | `internal/ui` | Bubble Tea models |
+
+## License
+
+MIT. See [LICENSE](LICENSE).
