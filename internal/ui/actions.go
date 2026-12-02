@@ -204,10 +204,10 @@ func (a *App) do(act Action) tea.Cmd {
 	case ActPublishCfg:
 		return a.openPublishSettings()
 	case ActRetryHook:
-		ch := core.Change{Action: "post", Summary: "republished", Files: []string{a.cfg.Me.FeedFile}}
+		ch := core.Change{Action: "post", Summary: republish, Files: []string{a.cfg.Me.FeedFile}}
 		if a.lastChange != nil {
 			ch = *a.lastChange
-			ch.Summary = "republished"
+			ch.Summary = republish
 		}
 		return a.runHook(ch)
 	case ActCycleTheme:

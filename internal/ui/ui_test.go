@@ -1325,3 +1325,35 @@ func TestPickedThemeSticks(t *testing.T) {
 		t.Errorf("next start uses theme %q, want gruvbox", app.theme.Name)
 	}
 }
+
+// The publish toast says it's your feed that was published, after a
+// follow as after a post, and a plain publish names no change.
+func TestPublishToasts(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	last := func() string {
+		t.Helper()
+		if len(h.app.toasts) == 0 {
+			t.Fatal("no toast")
+		}
+		return h.app.toasts[len(h.app.toasts)-1].text
+	}
+	follow := core.Change{Action: "follow", Summary: "followed lyse"}
+	for _, tc := range []struct {
+		r    core.HookResult
+		want string
+	}{
+		{core.HookResult{Change: follow, Duration: 1234 * time.Millisecond}, "Followed lyse · feed published in 1.2s"},
+		{core.HookResult{Change: core.Change{Summary: "posted"}, Duration: time.Second}, "Posted · feed published in 1s"},
+		{core.HookResult{Change: core.Change{Summary: republish}, Duration: time.Second}, "Feed published in 1s"},
+		{core.HookResult{Change: follow, Err: fmt.Errorf("exit status 1")}, "Followed lyse locally, but publishing your feed failed: exit status 1"},
+		{core.HookResult{Change: core.Change{Summary: republish}, Err: fmt.Errorf("exit status 1")}, "Publishing your feed failed: exit status 1"},
+		{core.HookResult{Change: core.Change{Summary: republish}, Skipped: true}, "No publish hook configured ([publish] hook)"},
+	} {
+		h.app.hooksRunning++
+		h.app.onHook(tc.r)
+		if got := last(); !strings.HasPrefix(got, tc.want) {
+			t.Errorf("toast = %q, want it to start with %q", got, tc.want)
+		}
+	}
+}

@@ -715,34 +715,55 @@ func (a *App) runHook(ch core.Change) tea.Cmd {
 	})
 }
 
+// republish is the Summary of a publish that changes nothing itself
+// ("Publish now", or a retry).
+const republish = "republished"
+
+// onHook reports how publishing your feed went. It's your feed that is
+// published, also after a follow or a metadata edit (both live in it), so
+// the toast says so rather than "Followed lyse · published".
 func (a *App) onHook(r core.HookResult) tea.Cmd {
 	a.hooksRunning--
-	summary := r.Change.Summary
-	if summary == "" {
-		summary = "saved"
+	// what changed, as in "Followed lyse"; "" for a plain publish.
+	what := ""
+	if r.Change.Summary != republish {
+		what = r.Change.Summary
+		if what == "" {
+			what = "saved"
+		}
+		what = strings.ToUpper(what[:1]) + what[1:]
 	}
-	summary = strings.ToUpper(summary[:1]) + summary[1:]
 	switch {
 	case r.Skipped:
+		if what == "" {
+			return a.toast(toastWarn, "No publish hook configured ([publish] hook)")
+		}
 		if !a.hookWarned {
 			a.hookWarned = true
-			return a.toast(toastWarn, summary+" locally — no publish hook configured ([publish] hook)")
+			return a.toast(toastWarn, what+" locally — no publish hook configured ([publish] hook)")
 		}
-		return a.toast(toastInfo, summary+" (local only)")
+		return a.toast(toastInfo, what+" (local only)")
 	case r.Err != nil:
 		a.lastChange = &r.Change
 		out := r.Output
 		if lines := strings.Split(out, "\n"); len(lines) > 3 {
 			out = strings.Join(lines[len(lines)-3:], "\n")
 		}
-		msg := fmt.Sprintf("%s locally, but publishing failed: %v", summary, r.Err)
+		msg := fmt.Sprintf("Publishing your feed failed: %v", r.Err)
+		if what != "" {
+			msg = fmt.Sprintf("%s locally, but publishing your feed failed: %v", what, r.Err)
+		}
 		if out != "" {
 			msg += "\n" + out
 		}
 		return a.toast(toastErr, msg+"\n"+a.keys.Keys(ActRetryHook)+" to retry")
 	}
 	a.lastChange = nil
-	return a.toast(toastOK, summary+" · published in "+r.Duration.Round(100*time.Millisecond).String())
+	took := r.Duration.Round(100 * time.Millisecond).String()
+	if what == "" {
+		return a.toast(toastOK, "Feed published in "+took)
+	}
+	return a.toast(toastOK, what+" · feed published in "+took)
 }
 
 // View renders the UI.
