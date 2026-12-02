@@ -426,9 +426,9 @@ func (c *composer) View(a *App) string {
 		}
 		count = cs.Render(fmt.Sprintf("%d/%d", n, lim))
 	}
-	keys := "ctrl+s send · ctrl+e $EDITOR · esc close"
+	keys := "ctrl+s send · ctrl+e editor · esc close"
 	if c.mode == composeNew {
-		keys = "ctrl+s send · ctrl+e $EDITOR · esc keep draft"
+		keys = "ctrl+s send · ctrl+e editor · esc keep draft"
 	}
 	if c.confirm {
 		keys = st.warn.Render("Orphan the replies? y to save · any key to go back")

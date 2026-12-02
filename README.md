@@ -194,7 +194,7 @@ appearance), filtered as you type.
 | | | | | `ctrl+z` | hide, keep syncing in the background |
 
 In the composer, `⏎` inserts a line break (stored as U+2028), `ctrl+s` sends,
-`ctrl+e` opens `$EDITOR`, `@` autocompletes the feeds you follow, and `esc`
+`ctrl+e` opens `$VISUAL` (or `$EDITOR`, or `vi`), `@` autocompletes the feeds you follow, and `esc`
 keeps a new twt as a draft.
 
 Rebind anything in the config: the action names are those listed in
