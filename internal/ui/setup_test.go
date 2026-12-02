@@ -403,7 +403,8 @@ func TestArchiveWaiting(t *testing.T) {
 }
 
 // twtxtClient is the twtxt client's configuration for a feed at feedURL,
-// with its feed file in dir.
+// with its feed file in dir. It follows that feed too, as people do to
+// see their own twts, with https for http.
 func twtxtClient(t *testing.T, feedURL, dir string) *core.OtherClient {
 	t.Helper()
 	cfg := fmt.Sprintf(`[twtxt]
@@ -416,7 +417,8 @@ post_tweet_hook = "scp {twtfile} me@host:www/twtxt.txt"
 bob = https://bob.example/twtxt.txt
 carol = https://carol.example/twtxt.txt
 dave = https://dave.example/twtxt.txt
-`, filepath.Join(dir, "twtxt.txt"), feedURL)
+buckket = %s
+`, filepath.Join(dir, "twtxt.txt"), feedURL, strings.Replace(feedURL, "http://", "https://", 1))
 	return core.ParseTwtxtConfig(filepath.Join(dir, "config"), []byte(cfg))
 }
 
@@ -429,7 +431,7 @@ func TestSetupFromTwtxtClient(t *testing.T) {
 	if got := f.m.where.fields[0].value(); got != srv.feedURL() {
 		t.Fatalf("URL field %q", got)
 	}
-	if s := f.screen(); !strings.Contains(s, "Found the twtxt client's configuration") || !strings.Contains(s, "bring its 3 follows along") {
+	if s := f.screen(); !strings.Contains(s, "Found the twtxt client's configuration") || !strings.Contains(s, "bring its 4 follows along") {
 		t.Errorf("step 1: %s", s)
 	}
 	f.m.where.fields[1].input.SetValue(f.file)
@@ -437,7 +439,8 @@ func TestSetupFromTwtxtClient(t *testing.T) {
 	if f.m.step != stepFollows {
 		t.Fatalf("step %d: %s", f.m.step, f.screen())
 	}
-	if s := f.screen(); !strings.Contains(s, "follows 2 feeds your feed doesn't list: carol, dave") || !strings.Contains(s, "become public") {
+	// Not your own feed, however the twtxt client wrote it down.
+	if s := f.screen(); !strings.Contains(s, "follows 2 feeds your feed doesn't list: carol (carol.example), dave (dave.example).") || !strings.Contains(s, "become public") {
 		t.Errorf("follows: %s", s)
 	}
 	press(f.m, "enter")
@@ -517,7 +520,7 @@ func TestImportFollows(t *testing.T) {
 		h.app.Update(msg)
 	}
 	c, ok := h.app.overlays[len(h.app.overlays)-1].(*confirmOverlay)
-	if !ok || c.title != "Follow 2 feeds?" || !strings.Contains(c.text, "new1, new2") {
+	if !ok || c.title != "Follow 2 feeds?" || !strings.Contains(c.text, "new1 (new1.example), new2 (new2.example)") {
 		t.Fatalf("confirm: %+v", h.app.overlays)
 	}
 	msgs := runCmd(c.run())

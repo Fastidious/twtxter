@@ -356,13 +356,27 @@ func (m *setupModel) found() {
 				have.AddFollow(f.Nick, f.URL)
 			}
 		}
-		m.offer = core.AddFollows(have, m.other.Follows, m.url)
+		m.offer = core.AddFollows(have, m.other.Follows, m.ownURLs()...)
 	}
 	if len(m.offer) > 0 {
 		m.step = stepFollows
 		return
 	}
 	m.toYou()
+}
+
+// ownURLs are the addresses your feed goes by: the URL entered, the found
+// feed's "# url" values and the twtxt client's twturl. The twtxt client's
+// follows never bring your own feed along.
+func (m *setupModel) ownURLs() []string {
+	own := []string{m.url}
+	if m.feed != nil {
+		own = append(own, m.feed.Meta.URLs()...)
+	}
+	if m.other != nil {
+		own = append(own, m.other.URL)
+	}
+	return own
 }
 
 // startCopy goes on with a copy of the twtxt client's feed file.
@@ -437,7 +451,7 @@ func (m *setupModel) submitYou(v []string) (tea.Cmd, string) {
 			return nil, err.Error()
 		}
 		var b []byte
-		b, followed = core.WithFollows(m.body, follows, m.url)
+		b, followed = core.WithFollows(m.body, follows, m.ownURLs()...)
 		if err := createFile(m.file, b); err != nil {
 			return nil, createError(m.file, err)
 		}
@@ -447,13 +461,13 @@ func (m *setupModel) submitYou(v []string) (tea.Cmd, string) {
 		}
 	case srcLocal:
 		var err error
-		if followed, err = core.AddFollowsToFile(m.file, follows, m.url); err != nil {
+		if followed, err = core.AddFollowsToFile(m.file, follows, m.ownURLs()...); err != nil {
 			return nil, err.Error()
 		}
 		note = "Using your feed at " + shortPath(m.file) + ": " + counts(m.feed)
 	default:
 		var b []byte
-		b, followed = core.WithFollows(newFeed(nick, m.url), follows, m.url)
+		b, followed = core.WithFollows(newFeed(nick, m.url), follows, m.ownURLs()...)
 		if err := createFile(m.file, b); err != nil {
 			return nil, createError(m.file, err)
 		}

@@ -147,3 +147,25 @@ func TestFollowMany(t *testing.T) {
 		t.Errorf("missing file: %v", err)
 	}
 }
+
+// Your own feed is never added as a follow, under any of its URLs or
+// however the address is written.
+func TestAddFollowsSkipsYourFeed(t *testing.T) {
+	ff := twtxt.LoadFeedFile([]byte("# nick = me\n# url = https://tilde.town/~me/twtxt.txt\n"))
+	follows := []twtxt.Follow{
+		{Nick: "me", URL: "http://tilde.town/~me/twtxt.txt"},     // http for https
+		{Nick: "me2", URL: "https://TILDE.town/%7Eme/twtxt.txt"}, // %7E for ~
+		{Nick: "old", URL: "https://old.example/twtxt.txt"},      // another of own
+		{Nick: "news", URL: "https://news.example/twtxt.txt"},
+	}
+	added := AddFollows(ff, follows, "https://old.example/twtxt.txt")
+	if len(added) != 1 || added[0].Nick != "news" {
+		t.Errorf("added %+v, want only news", added)
+	}
+	if IsOwnURL("https://tilde.town/~me/twtxt.txt", "") {
+		t.Errorf("an empty URL matched")
+	}
+	if IsOwnURL("https://tilde.town/~you/twtxt.txt", "https://tilde.town/~me/twtxt.txt") {
+		t.Errorf("another feed on the same host matched")
+	}
+}

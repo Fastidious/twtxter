@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"git.mills.io/fastidious/twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
@@ -49,11 +50,16 @@ func (a *App) importFollows() tea.Cmd {
 // maxNames is how many nicks nickList names.
 const maxNames = 8
 
-// nickList names feeds: "alice, bob and 3 more".
+// nickList names feeds and where they are: "alice (alice.example), bob
+// (bob.example) and 3 more". A nick alone can be anything ("twtxt").
 func nickList(fs []twtxt.Follow) string {
 	var names []string
 	for _, f := range fs[:min(len(fs), maxNames)] {
-		names = append(names, f.Nick)
+		name := f.Nick
+		if host := store.HostNick(f.URL); host != "" && host != f.Nick {
+			name += " (" + host + ")"
+		}
+		names = append(names, name)
 	}
 	list := strings.Join(names, ", ")
 	if len(fs) > maxNames {

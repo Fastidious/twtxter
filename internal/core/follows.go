@@ -349,12 +349,13 @@ func readCapped(path string, limit int64) ([]byte, error) {
 }
 
 // AddFollows adds follows to a feed file, except feeds it follows already,
-// your own feed (own) and URLs twtxter can't fetch. It returns those it
-// added.
-func AddFollows(ff *twtxt.FeedFile, follows []twtxt.Follow, own string) []twtxt.Follow {
+// your own feed and URLs twtxter can't fetch. Your feed is any of own and
+// the file's own "# url" values (see IsOwnURL). It returns those it added.
+func AddFollows(ff *twtxt.FeedFile, follows []twtxt.Follow, own ...string) []twtxt.Follow {
+	own = append(own, ff.Parse().Meta.URLs()...)
 	var added []twtxt.Follow
 	for _, f := range follows {
-		if !fetch.Supported(f.URL) || twtxt.SameFeedURL(f.URL, own) {
+		if !fetch.Supported(f.URL) || IsOwnURL(f.URL, own...) {
 			continue
 		}
 		if ff.AddFollow(f.Nick, f.URL) {
@@ -364,11 +365,32 @@ func AddFollows(ff *twtxt.FeedFile, follows []twtxt.Follow, own string) []twtxt.
 	return added
 }
 
+// IsOwnURL reports whether u is one of your feed's URLs, own. Ways of
+// writing the same address count as one: http or https, and "~" or
+// "%7E", so your feed is yours however another client wrote it down.
+func IsOwnURL(u string, own ...string) bool {
+	k := ownKey(u)
+	for _, o := range own {
+		if o != "" && ownKey(o) == k {
+			return true
+		}
+	}
+	return false
+}
+
+func ownKey(u string) string {
+	u = twtxt.NormalizeFeedURL(u)
+	if rest, ok := strings.CutPrefix(u, "http://"); ok {
+		u = "https://" + rest
+	}
+	return strings.NewReplacer("%7E", "~", "%7e", "~").Replace(u)
+}
+
 // WithFollows is feed content b with follows added, as AddFollows does,
 // and how many were added.
-func WithFollows(b []byte, follows []twtxt.Follow, own string) ([]byte, int) {
+func WithFollows(b []byte, follows []twtxt.Follow, own ...string) ([]byte, int) {
 	ff := twtxt.LoadFeedFile(b)
-	n := len(AddFollows(ff, follows, own))
+	n := len(AddFollows(ff, follows, own...))
 	if n == 0 {
 		return b, 0
 	}
@@ -377,12 +399,12 @@ func WithFollows(b []byte, follows []twtxt.Follow, own string) ([]byte, int) {
 
 // AddFollowsToFile adds follows to the feed file at path, as AddFollows
 // does, and returns how many it added.
-func AddFollowsToFile(path string, follows []twtxt.Follow, own string) (int, error) {
+func AddFollowsToFile(path string, follows []twtxt.Follow, own ...string) (int, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return 0, err
 	}
-	out, n := WithFollows(b, follows, own)
+	out, n := WithFollows(b, follows, own...)
 	if n == 0 {
 		return 0, nil
 	}

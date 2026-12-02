@@ -175,10 +175,10 @@ func (s *Service) Follow(ctx context.Context, nick, url string) (Change, error) 
 	if !fetch.Supported(url) {
 		return Change{}, fmt.Errorf("feed URL must start with https://, http://, gemini:// or gopher://")
 	}
-	if twtxt.SameFeedURL(url, s.Cfg.Me.URL) {
-		return Change{}, fmt.Errorf("that's your own feed")
-	}
 	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
+		if IsOwnURL(url, s.OwnURLs(ff)...) {
+			return Change{}, fmt.Errorf("that's your own feed")
+		}
 		if !ff.AddFollow(nick, url) {
 			return Change{}, fmt.Errorf("you already follow %s", url)
 		}
