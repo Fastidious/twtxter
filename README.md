@@ -3,17 +3,7 @@
 A terminal client for [twtxt](https://twtxt.dev), the decentralised
 microblog made of plain text files. It is built with Bubble Tea v2.
 
-```
-╭─ twtxter ─────────╮╭─ Timeline ───── 12 unread ─╮╭─ Thread #myzxbwxktuvs ──────────────── 4 twts · tree ─╮
-│▌ ◉ Timeline    12 ││▌ ▀▀▀▀ prologic     ↲ 4 3m ●││▌ ▀▀▀▀ prologic 3h                                      │
-│  @ Mentions     2 ││▌ ▀▀▀▀ Anyone tried the new ││▌ ▀▀▀▀ Anyone tried the new Twt Hash v2 epoch yet?      │
-│  ⇄ Threads        ││▌      hash v2 epoch yet?…  ││       Works great here.                               │
-│  ★ Bookmarks      ││                            ││  │                                                    │
-│  ✦ Discover       ││  ▀▀▀▀ movq re prologic 12m ││  ├─ ▀▀▀▀ movq 2h                                      │
-│  ≡ Feeds          ││  ▀▀▀▀ Yes! jenny supports  ││  │  ▀▀▀▀ @prologic Yes! jenny already supports it.    │
-╰───────────────────╯╰────────────────────────────╯╰───────────────────────────────────────────────────────╯
- TIMELINE  ↻ synced 2m ago · 38 feeds                                    n new  r reply  ␣ next unread  ? help
-```
+![twtxter: the sidebar with views and followed feeds, the timeline of conversations, and a reply thread drawn as a tree in the reading pane](assets/screenshot.png)
 
 ## Features
 
