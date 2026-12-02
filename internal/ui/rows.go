@@ -107,6 +107,9 @@ func (a *App) twtRow(t *store.Twt, width int, sel, dim bool) string {
 	if n := a.ix.ReplyCount(t.Hash); n > 0 {
 		right = append(right, st.muted.Render(fmt.Sprintf("↲ %d", n)))
 	}
+	if a.ix.IsOwn(t) && a.svc.Held(t.Hash) {
+		right = append(right, st.accent.Render("◷")) // not published yet
+	}
 	right = append(right, st.faint.Render(a.timeLabel(t.Created)))
 	if !t.Read {
 		right = append(right, st.unread.Render("●"))

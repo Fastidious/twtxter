@@ -127,7 +127,7 @@ var defaultBindings = []binding{
 	{ActFollowURL, []string{"F"}, "follow a feed URL", "App"},
 	{ActImport, nil, "import follows from another client or a list", "App"},
 	{ActMetadata, []string{"M"}, "edit your feed's metadata", "App"},
-	{ActRetryHook, []string{"P"}, "retry publishing", "App"},
+	{ActRetryHook, []string{"P"}, "publish now / retry publishing", "App"},
 	{ActCycleTheme, []string{"T"}, "next theme", "App"},
 	{ActToggleBots, []string{"B"}, "hide/show bots & bridges", "App"},
 	{ActLoadArchive, []string{"L"}, "load archived twts of feed", "App"},

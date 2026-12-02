@@ -365,6 +365,8 @@ func (c *composer) View(a *App) string {
 		if c.mode == composeEdit {
 			if n := a.ix.ReplyCount(c.to.Hash); n > 0 {
 				parts = append(parts, st.warn.Render(fmt.Sprintf("⚠ Editing changes this twt's hash: %d %s will be orphaned.", n, plural(n, "reply", "replies"))))
+			} else if a.svc.Held(c.to.Hash) {
+				parts = append(parts, st.faint.Render("Not published yet: nobody has seen it, so you can change it freely."))
 			} else {
 				parts = append(parts, st.faint.Render("Editing changes the twt's hash; the original timestamp is kept."))
 			}

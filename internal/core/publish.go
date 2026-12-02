@@ -21,6 +21,7 @@ import (
 type Change struct {
 	Action  string   // post | edit | delete | follow | unfollow | metadata | archive
 	Hash    string   // affected twt hash, if any
+	Was     string   // edit: the twt's hash before the edit
 	Files   []string // changed files (absolute paths)
 	Summary string   // human-readable description
 	// Confirmed skips the safety check (see ShrinkError): the user chose
@@ -66,6 +67,7 @@ func (s *Service) mutate(fn func(ff *twtxt.FeedFile) (Change, error)) (Change, e
 		return ch, err
 	}
 	ch.Files = append([]string{s.Cfg.Me.FeedFile}, ch.Files...)
+	s.gen.Add(1)
 	s.setUnpublished(true)
 	return ch, nil
 }
@@ -139,7 +141,7 @@ func (s *Service) Edit(ctx context.Context, hash, text string, keepTimestamp boo
 		}
 		tw, _ := ff.ReplaceTwt(i, text, keepTimestamp, time.Now())
 		h, _ := twtxt.Hash(hashURL, tw.Created, tw.Text)
-		return Change{Action: "edit", Hash: h, Summary: "edited"}, nil
+		return Change{Action: "edit", Hash: h, Was: hash, Summary: "edited"}, nil
 	})
 	if err != nil {
 		return ch, err
@@ -321,9 +323,11 @@ func (s *Service) RunHook(ctx context.Context, ch Change) HookResult {
 }
 
 // RunHookWith runs hook as the publish command (used to test a command
-// before saving it). A success marks the feed as published.
+// before saving it). A success marks the feed as published, and ends a
+// hold (see HoldChange): it published the held twts too.
 func (s *Service) RunHookWith(ctx context.Context, hook string, timeout time.Duration, ch Change) HookResult {
 	res := HookResult{Change: ch}
+	gen := s.gen.Load()
 	hook = strings.TrimSpace(hook)
 	if hook == "" {
 		res.Skipped = true
@@ -397,8 +401,7 @@ func (s *Service) RunHookWith(ctx context.Context, hook string, timeout time.Dur
 	}
 	res.Err = err
 	if err == nil {
-		s.setUnpublished(false)
-		s.setPublishedEntries(entries)
+		s.published(gen, entries)
 	}
 	return res
 }

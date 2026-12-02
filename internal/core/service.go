@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.mills.io/fastidious/twtxter/internal/config"
@@ -29,6 +30,14 @@ type Service struct {
 	peeking map[string]bool
 
 	lastDiscover time.Time // last discoverPeeks run (sync goroutine only)
+
+	// gen counts the changes saved to your feed, so a publish that
+	// finishes after another change knows it didn't publish that one.
+	gen atomic.Uint64
+
+	holdMu     sync.Mutex // guards hold (see HoldChange)
+	hold       *Hold
+	holdLoaded bool
 }
 
 // New wires a Service.

@@ -19,9 +19,12 @@ import (
 )
 
 func (a *App) onKey(msg tea.KeyPressMsg) tea.Cmd {
+	if a.quitting && msg.String() == "ctrl+c" {
+		return a.quitNow() // don't wait for publishing after all
+	}
 	if a.ix == nil {
 		if msg.String() == "ctrl+c" || msg.String() == "q" {
-			return tea.Quit
+			return a.quit()
 		}
 		return nil
 	}
@@ -40,8 +43,7 @@ func (a *App) onKey(msg tea.KeyPressMsg) tea.Cmd {
 func (a *App) do(act Action) tea.Cmd {
 	switch act {
 	case ActQuit:
-		_ = a.svc.Store.Set("session_end", time.Now().Format(time.RFC3339))
-		return tea.Quit
+		return a.quit()
 	case ActBackground:
 		return a.hideInBackground()
 	case ActUp, ActDown, ActPageUp, ActPageDown, ActTop, ActBottom:
@@ -83,6 +85,8 @@ func (a *App) do(act Action) tea.Cmd {
 		msg := "Delete this twt from your feed?"
 		if n := a.ix.ReplyCount(t.Hash); n > 0 {
 			msg += fmt.Sprintf("\n%d %s will lose their parent.", n, plural(n, "reply", "replies"))
+		} else if a.svc.Held(t.Hash) {
+			msg += "\nIt isn't published yet, so nobody will see it."
 		}
 		hash := t.Hash
 		return a.confirm("Delete twt", msg, "Delete", func() tea.Cmd {
@@ -203,6 +207,9 @@ func (a *App) do(act Action) tea.Cmd {
 	case ActPublishCfg:
 		return a.openPublishSettings()
 	case ActRetryHook:
+		if _, ok := a.svc.Holding(); ok {
+			return a.releaseHold()
+		}
 		ch := core.Change{Action: "post", Summary: republish, Files: []string{a.cfg.Me.FeedFile}}
 		if a.lastChange != nil {
 			ch = *a.lastChange

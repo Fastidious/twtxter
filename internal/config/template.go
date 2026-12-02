@@ -31,6 +31,11 @@ feed_file = {{feed_file}}
 # folder, so a mistake can't publish everything in it.
 hook = {{hook}}
 timeout = "60s"
+# Hold new twts and replies before publishing them, so you can still edit
+# or delete them (before anyone sees or replies to them). Anything else you
+# change meanwhile is published with them.
+delay = false
+delay_for = "3m"          # between 10s and 1h
 
 [sync]
 interval = "10m"          # minimum time between fetches of a feed

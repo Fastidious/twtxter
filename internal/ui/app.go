@@ -94,6 +94,8 @@ type App struct {
 	lastChange   *core.Change
 	hookWarned   bool
 	ownMod       time.Time
+	holdTicking  bool // a holdTickMsg is on its way (see hold.go)
+	quitting     bool // quit once publishing your feed is done (see quit)
 
 	// archiving: finishing an archive of old twts is under way;
 	// archiveWarned: the user was told one is waiting to be published.
@@ -241,7 +243,7 @@ type (
 // Init starts loading, syncing and the clock.
 func (a *App) Init() tea.Cmd {
 	a.restoreHidden()
-	cmds := []tea.Cmd{tea.RequestBackgroundColor, a.reload(), a.startSync(false), a.tick(), a.waitMedia()}
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, a.reload(), a.startSync(false), a.tick(), a.waitMedia(), a.holdTick()}
 	for _, w := range a.warnings {
 		cmds = append(cmds, a.toast(toastWarn, w))
 	}
@@ -362,7 +364,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, a.onChange(msg))
 
 	case hookMsg:
-		cmds = append(cmds, a.onHook(core.HookResult(msg)))
+		r := core.HookResult(msg)
+		a.cache = map[string]string{} // held twts are marked until published
+		cmds = append(cmds, a.onHook(r), a.quitAfterHook(r))
+
+	case holdTickMsg:
+		cmds = append(cmds, a.onHoldTick())
 
 	case finishArchiveMsg:
 		cmds = append(cmds, a.onFinishArchive(msg))
@@ -412,6 +419,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case publishTestMsg:
 		a.hooksRunning--
+		a.cache = map[string]string{} // a test publishes held twts too
 		r := core.HookResult(msg)
 		for _, o := range a.overlays {
 			if po, ok := o.(*publishOverlay); ok {
@@ -783,7 +791,7 @@ func (a *App) onChange(msg changeMsg) tea.Cmd {
 		return a.toast(toastErr, msg.err.Error())
 	}
 	a.ownMod = a.svc.OwnModTime()
-	cmds := []tea.Cmd{a.reload(), a.runHook(msg.ch)}
+	cmds := []tea.Cmd{a.reload(), a.publish(msg.ch)}
 	if msg.ch.Action == "follow" {
 		cmds = append(cmds, a.startSync(false))
 	}
@@ -1180,6 +1188,8 @@ func (a *App) renderStatus() string {
 	}
 	if a.hooksRunning > 0 {
 		parts = append(parts, st.accent.Render(a.spinner())+st.muted.Render(" publishing"))
+	} else if hold := a.holdStatus(); hold != "" {
+		parts = append(parts, hold)
 	} else if a.svc.Unpublished() {
 		parts = append(parts, st.warn.Render("⇡ unpublished ("+a.keys.Keys(ActRetryHook)+")"))
 	}

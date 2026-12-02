@@ -376,7 +376,7 @@ func (a *App) drawTrow(p *threadPane, i, width int, sel bool) string {
 		if sel {
 			ts = absTime(t.Created)
 		}
-		suffix := st.faint.Render("· " + ts)
+		suffix := st.faint.Render("· "+ts) + a.heldTwtNote(t.Hash)
 		if r.node.Depth > maxIndent || len(p.zoom) > 0 && r.node.Depth > 0 {
 			suffix += " " + st.faint.Render(fmt.Sprintf("┇depth %d", r.node.Depth))
 		}

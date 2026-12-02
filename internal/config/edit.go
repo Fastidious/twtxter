@@ -14,16 +14,19 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// SetPublish updates the [publish] hook and timeout in the config file at
-// path. The file is edited line by line, so comments, ordering and every
-// other setting stay exactly as they were. The result is verified by
-// parsing it before it replaces the original (atomically).
-func SetPublish(path, hook string, timeout time.Duration) error {
+// SetPublish updates the [publish] settings in the config file at path.
+// The file is edited line by line, so comments, ordering and every other
+// setting stay exactly as they were. The result is verified by parsing it
+// before it replaces the original (atomically).
+func SetPublish(path string, p Publish) error {
 	return edit(path, func(lines []string) []string {
-		lines = setKey(lines, "publish", "hook", tomlString(hook))
-		return setKey(lines, "publish", "timeout", tomlString(FormatDuration(timeout)))
+		lines = setKey(lines, "publish", "hook", tomlString(p.Hook))
+		lines = setKey(lines, "publish", "timeout", tomlString(FormatDuration(p.Timeout.Duration)))
+		lines = setKey(lines, "publish", "delay", strconv.FormatBool(p.Delay))
+		return setKey(lines, "publish", "delay_for", tomlString(FormatDuration(p.DelayFor.Duration)))
 	}, func(c *Config) bool {
-		return c.Publish.Hook == hook && c.Publish.Timeout.Duration == timeout
+		return c.Publish.Hook == p.Hook && c.Publish.Timeout == p.Timeout &&
+			c.Publish.Delay == p.Delay && c.Publish.DelayFor == p.DelayFor
 	})
 }
 

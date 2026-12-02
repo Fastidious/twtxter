@@ -40,7 +40,17 @@ type Me struct {
 type Publish struct {
 	Hook    string   `toml:"hook"`
 	Timeout Duration `toml:"timeout"`
+	// Delay holds new twts and replies for DelayFor before publishing, so
+	// they can still be edited or deleted before anyone sees them.
+	Delay    bool     `toml:"delay"`
+	DelayFor Duration `toml:"delay_for"`
 }
+
+// Bounds of publish.delay_for.
+const (
+	MinDelay = 10 * time.Second
+	MaxDelay = time.Hour
+)
 
 type Sync struct {
 	Interval       Duration `toml:"interval"`
@@ -122,7 +132,7 @@ type Config struct {
 // Default returns the built-in defaults.
 func Default() *Config {
 	return &Config{
-		Publish: Publish{Timeout: dur(60 * time.Second)},
+		Publish: Publish{Timeout: dur(60 * time.Second), DelayFor: dur(3 * time.Minute)},
 		Sync: Sync{
 			Interval:       dur(10 * time.Minute),
 			Concurrency:    8,
@@ -292,6 +302,10 @@ func (c *Config) validate() []string {
 	}
 	if c.Publish.Timeout.Duration <= 0 {
 		c.Publish.Timeout = d.Publish.Timeout
+	}
+	if v := c.Publish.DelayFor.Duration; v < MinDelay || v > MaxDelay {
+		bad("publish.delay_for", c.Publish.DelayFor.String(), FormatDuration(d.Publish.DelayFor.Duration)+" (it must be between 10s and 1h)")
+		c.Publish.DelayFor = d.Publish.DelayFor
 	}
 	if c.Discovery.PeekInterval.Duration < 10*time.Minute {
 		c.Discovery.PeekInterval = dur(10 * time.Minute)

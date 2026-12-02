@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -173,7 +174,9 @@ func (a *App) paletteEntries() []paletteEntry {
 	const mine = "Your feed"
 	add(mine, ActMetadata, "Edit feed metadata…")
 	add(mine, ActPublishCfg, "Publishing settings…")
-	if a.svc.Unpublished() {
+	if h, ok := a.svc.Holding(); ok {
+		add(mine, ActRetryHook, "Publish now (instead of in "+fmtLeft(h.Left(time.Now()))+")")
+	} else if a.svc.Unpublished() {
 		add(mine, ActRetryHook, "Retry publishing")
 	} else {
 		add(mine, ActRetryHook, "Publish now")

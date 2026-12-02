@@ -137,7 +137,7 @@ func (a *App) twtCard(t *store.Twt, width int, sel bool, o cardOpts) string {
 	}
 	suffix := st.faint.Render("· " + a.timeLabel(t.Created))
 	if a.ix.IsOwn(t) {
-		suffix += " " + st.badge.Render("· you")
+		suffix += " " + st.badge.Render("· you") + a.heldTwtNote(t.Hash)
 	} else if t.FeedKind == store.KindPeek {
 		suffix += " " + st.faint.Render("· not followed")
 	}

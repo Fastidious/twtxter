@@ -19,15 +19,16 @@ func TestSetPublish(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "config.toml")
 			os.WriteFile(p, []byte(content), 0o600)
-			if err := SetPublish(p, hook, 90*time.Second); err != nil {
+			want := Publish{Hook: hook, Timeout: dur(90 * time.Second), Delay: true, DelayFor: dur(5 * time.Minute)}
+			if err := SetPublish(p, want); err != nil {
 				t.Fatal(err)
 			}
-			cfg, _, err := Load(p)
-			if err != nil {
-				t.Fatal(err)
+			cfg, warnings, err := Load(p)
+			if err != nil || len(warnings) > 0 {
+				t.Fatal(err, warnings)
 			}
-			if cfg.Publish.Hook != hook || cfg.Publish.Timeout.Duration != 90*time.Second {
-				t.Errorf("got hook %q timeout %v", cfg.Publish.Hook, cfg.Publish.Timeout)
+			if cfg.Publish != want {
+				t.Errorf("got %+v, want %+v", cfg.Publish, want)
 			}
 			b, _ := os.ReadFile(p)
 			s := string(b)
@@ -150,5 +151,22 @@ func TestSetThreadView(t *testing.T) {
 	b, _ := os.ReadFile(p)
 	if !strings.Contains(string(b), "\nthread_view = \"flat\"      # tree | flat\n") {
 		t.Errorf("thread_view line not updated in place, comment kept:\n%s", b)
+	}
+}
+
+func TestDelayDefaultsAndBounds(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(p, []byte(Render(Me{Nick: "me", URL: "https://me.example/twtxt.txt", FeedFile: "/tmp/t.txt"}, "")), 0o644)
+	cfg, warnings, err := Load(p)
+	if err != nil || len(warnings) > 0 {
+		t.Fatal(err, warnings)
+	}
+	if cfg.Publish.Delay || cfg.Publish.DelayFor.Duration != 3*time.Minute {
+		t.Errorf("template: delay %v for %v, want off for 3m", cfg.Publish.Delay, cfg.Publish.DelayFor)
+	}
+	os.WriteFile(p, []byte("[publish]\ndelay = true\ndelay_for = \"2s\"\n"), 0o644)
+	cfg, warnings, _ = Load(p)
+	if !cfg.Publish.Delay || cfg.Publish.DelayFor.Duration != 3*time.Minute || len(warnings) != 1 {
+		t.Errorf("2s: delay %v for %v, warnings %q", cfg.Publish.Delay, cfg.Publish.DelayFor, warnings)
 	}
 }

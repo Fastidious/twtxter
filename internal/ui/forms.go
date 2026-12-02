@@ -18,15 +18,21 @@ import (
 	"git.mills.io/fastidious/twtxter/internal/fetch"
 )
 
-// field is one form field: a single-line input or a multi-line area.
+// field is one form field: a single-line input, a multi-line area, or a
+// choice between a few options.
 type field struct {
-	label string
-	hint  string
-	input textinput.Model
-	area  *textarea.Model
+	label   string
+	hint    string
+	input   textinput.Model
+	area    *textarea.Model
+	choices []string // a choice: ←→ or space switch
+	sel     int
 }
 
 func (f *field) value() string {
+	if f.choices != nil {
+		return f.choices[f.sel]
+	}
 	if f.area != nil {
 		return f.area.Value()
 	}
@@ -34,6 +40,9 @@ func (f *field) value() string {
 }
 
 func (f *field) focus(on bool) {
+	if f.choices != nil {
+		return
+	}
 	if f.area != nil {
 		if on {
 			f.area.Focus()
@@ -87,6 +96,17 @@ func newInputWith(st *styles, placeholder, value string, width int) textinput.Mo
 
 func (fm *form) addInput(label, hint, placeholder, value string) {
 	fm.fields = append(fm.fields, &field{label: label, hint: hint, input: newInputWith(fm.st, placeholder, value, fm.width-6)})
+}
+
+// addChoice adds a choice between options, value selected.
+func (fm *form) addChoice(label, hint string, options []string, value string) {
+	f := &field{label: label, hint: hint, choices: options}
+	for i, o := range options {
+		if o == value {
+			f.sel = i
+		}
+	}
+	fm.fields = append(fm.fields, f)
 }
 
 func (fm *form) addArea(label, hint, value string, dark bool) {
@@ -151,6 +171,17 @@ func (fm *form) update(msg tea.Msg) (done bool, cmd tea.Cmd) {
 		}
 	}
 	f := fm.fields[fm.cur]
+	if f.choices != nil {
+		if k, ok := msg.(tea.KeyPressMsg); ok {
+			switch k.String() {
+			case "left":
+				f.sel = (f.sel - 1 + len(f.choices)) % len(f.choices)
+			case "right", "space":
+				f.sel = (f.sel + 1) % len(f.choices)
+			}
+		}
+		return false, nil
+	}
 	if f.area != nil {
 		ta, c := f.area.Update(msg)
 		*f.area = ta
@@ -181,9 +212,12 @@ func (fm *form) view() string {
 		}
 		parts = append(parts, marker+label)
 		var v string
-		if f.area != nil {
+		switch {
+		case f.choices != nil:
+			v = fm.choiceView(f, i == fm.cur)
+		case f.area != nil:
 			v = f.area.View()
-		} else {
+		default:
 			v = f.input.View()
 		}
 		for _, l := range strings.Split(v, "\n") {
@@ -234,6 +268,23 @@ func (fm *form) view() string {
 		footer = "↑↓ or ⇥/⇧⇥ move between fields · ctrl+s save · esc cancel"
 	}
 	return modalWith(st, fm.title, strings.Join(parts, "\n"), footer, fm.width)
+}
+
+// choiceView renders a choice as "● Off   ○ On".
+func (fm *form) choiceView(f *field, focused bool) string {
+	st := fm.st
+	var opts []string
+	for i, o := range f.choices {
+		switch {
+		case i == f.sel && focused:
+			opts = append(opts, st.accent.Render("● ")+st.bold.Render(o))
+		case i == f.sel:
+			opts = append(opts, st.muted.Render("● "+o))
+		default:
+			opts = append(opts, st.faint.Render("○ "+o))
+		}
+	}
+	return strings.Join(opts, "   ")
 }
 
 func modalWith(st *styles, title, body, footer string, width int) string {

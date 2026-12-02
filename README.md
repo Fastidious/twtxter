@@ -113,6 +113,14 @@ Your local `twtxt.txt` is the source of truth. Every change does three things:
 2. **Runs your `[publish] hook`** with `sh -c`, in the feed's directory.
 3. **Shows the result:** while it runs, the status bar shows `publishing…`. A failure shows the command's output, and `⇡ unpublished` stays until a publish succeeds (`P` retries).
 
+**Delaying new twts and replies:** with `[publish] delay = true`, a new twt or reply is saved to your feed right away (you see it, marked `◷ not published yet`) but the hook runs only after `delay_for` (3 minutes by default, 10s to 1h). Until then you can still edit or delete it, before anyone sees it or replies to it. The status bar counts down (`◷ publishing in 2m 41s`), and `P` publishes at once. Anything else you change meanwhile (an edit, a follow, …) waits too, since publishing it would publish the held twt. Each new twt or reply, and each edit of a held one, restarts the wait. Deleting the held twt publishes right away, as there's nothing left to wait for. Twts keep the time you wrote them. Quitting publishes first and quits only once that worked: if it fails, twtxter stays open with the error, and `q` again quits. Hiding with `ctrl+z` leaves the countdown to the twtxter in the background, which publishes on time.
+
+```toml
+[publish]
+delay = true
+delay_for = "3m"
+```
+
 **Archiving:** when your feed grows past `archive.max_twts`, a post writes its oldest twts into `twtxt-YYYY-MM-DD.txt` next to it, and every publish lists that file in `$TWTXTER_CHANGED_FILES` until it's online. Only once the archive is at its public URL does twtxter remove those twts from your feed, point `# prev` at it and publish again, so your published feed never links to an archive that isn't there. With a command that uploads just the feed file, archiving waits (and says so once a session); upload the folder or the changed files instead.
 
 **Safety check:** twtxter won't replace your published feed with a much smaller one without asking. Before running the hook, it compares your local feed (twts, follows, and the twts in archives next to it) with what it last published. If publishing would drop more than half of it (and at least 5 entries), it asks "Publish anyway?" instead. With no record of a publish yet (a new install, another machine, a changed URL), it fetches your published feed once to compare against.
@@ -158,7 +166,8 @@ Hooks are guarded against accidents:
   (and `ssh-agent`) for hosts you publish to.
 
 To change the hook from inside twtxter, open the palette (`ctrl+p`) and choose
-**Publishing settings…**. You can edit the command and timeout, press
+**Publishing settings…**. You can edit the command and timeout, turn the
+delay for new twts and replies on or off and set it, press
 `ctrl+t` to test the command as typed (it really runs, with
 `TWTXTER_ACTION=test`, and shows its output), and save with `ctrl+s`. Saving
 updates `config.toml` in place, keeping your comments, and takes effect

@@ -105,6 +105,7 @@ func awayCounts(st *store.Store) (twts, mentions int) {
 // interface does and prints new twts and mentions to its stdout, the
 // terminal it was hidden in (o.Caps describes it, dark its mode), until
 // ctx ends, or gone (asked every few seconds) reports the terminal gone.
+// A publish held back by [publish] delay goes out on time.
 func RunBackground(ctx context.Context, o Options, dark bool, gone func() bool) error {
 	a := New(o)
 	if a.dark != dark {
@@ -132,6 +133,7 @@ func (a *App) runBackground(ctx context.Context, gone func() bool, check time.Du
 		if gone() {
 			return nil
 		}
+		a.publishHeld(ctx)
 		if time.Since(synced) >= syncEvery {
 			synced = time.Now()
 			a.now = synced

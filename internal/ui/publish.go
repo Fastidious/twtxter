@@ -38,6 +38,14 @@ func (a *App) openPublishSettings() tea.Cmd {
 		"Available: $TWTXTER_FEED_FILE, $TWTXTER_FEED_DIR, $TWTXTER_CHANGED_FILES (one per line), $TWTXTER_ACTION, $TWTXTER_TWT_HASH. Leave empty to only save locally.",
 		`rsync -az "$TWTXTER_FEED_FILE" me@host:/var/www/twtxt.txt`, a.cfg.Publish.Hook)
 	fm.addInput("Timeout", "How long the command may run before it's stopped, e.g. 60s or 2m.", "60s", config.FormatDuration(a.cfg.Publish.Timeout.Duration))
+	delay := delayOff
+	if a.cfg.Publish.Delay {
+		delay = delayOn
+	}
+	fm.addChoice("Delay new twts and replies",
+		"←→ switch. On: new twts and replies are saved right away but published only after the delay below, so you can still edit or delete them before anyone sees them. Anything else you change meanwhile waits with them. Quitting publishes at once.",
+		[]string{delayOff, delayOn}, delay)
+	fm.addInput("Delay for", "How long to wait before publishing, from 10s to 1h, e.g. 3m. Each new twt or reply, and each edit of one that's waiting, starts the wait again.", "3m", config.FormatDuration(a.cfg.Publish.DelayFor.Duration))
 	fm.footer = "⇥ move · ctrl+t test now · ctrl+s save · esc cancel"
 	o := &publishOverlay{fm: fm}
 	fm.extraRows = publishOutputRows
@@ -47,14 +55,23 @@ func (a *App) openPublishSettings() tea.Cmd {
 		if msg != "" {
 			return nil, msg
 		}
+		delayFor, msg := parseDelay(v[3])
+		if msg != "" {
+			return nil, msg
+		}
 		if a.cfg.Path == "" {
 			return nil, "No config file to save to"
 		}
-		if err := config.SetPublish(a.cfg.Path, v[0], timeout); err != nil {
+		p := config.Publish{
+			Hook:     v[0],
+			Timeout:  config.Duration{Duration: timeout},
+			Delay:    v[2] == delayOn,
+			DelayFor: config.Duration{Duration: delayFor},
+		}
+		if err := config.SetPublish(a.cfg.Path, p); err != nil {
 			return nil, err.Error()
 		}
-		a.cfg.Publish.Hook = v[0]
-		a.cfg.Publish.Timeout = config.Duration{Duration: timeout}
+		a.cfg.Publish = p
 		a.hookWarned = false
 		if v[0] == "" {
 			return a.toast(toastInfo, "Saved: changes will only be kept locally"), ""
@@ -64,6 +81,24 @@ func (a *App) openPublishSettings() tea.Cmd {
 	fm.start()
 	a.overlays = append(a.overlays, o)
 	return nil
+}
+
+// The choices of "Delay new twts and replies".
+const (
+	delayOff = "Off"
+	delayOn  = "On"
+)
+
+func parseDelay(s string) (time.Duration, string) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return config.Default().Publish.DelayFor.Duration, ""
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < config.MinDelay || d > config.MaxDelay {
+		return 0, "Delay must be a duration between 10s and 1h, like 90s or 3m"
+	}
+	return d, ""
 }
 
 func parseHookTimeout(s string) (time.Duration, string) {
@@ -125,6 +160,9 @@ func (o *publishOverlay) output(a *App) []string {
 	case o.running:
 		return []string{st.accent.Render(a.spinner()) + st.muted.Render(" running the command…")}
 	case o.result == nil:
+		if _, held := a.svc.Holding(); held {
+			return []string{st.warn.Render(line("ctrl+t runs the command now, for real: your twt that's waiting is published with it."))}
+		}
 		return []string{st.faint.Render(line("ctrl+t runs the command now (for real, TWTXTER_ACTION=test) and shows its output here."))}
 	case o.result.Skipped:
 		return []string{st.muted.Render("No command: changes are only saved locally.")}
