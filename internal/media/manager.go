@@ -66,6 +66,7 @@ type Manager struct {
 	entries map[string]*entry
 	kitty   map[kittyKey]uint32 // transmitted virtual placements
 	want    map[kittyKey]bool   // placements requested by the last render
+	wake    chan struct{}       // signalled when a render queues an upload
 	nextID  uint32
 }
 
@@ -80,6 +81,7 @@ func NewManager(caps Caps, dir string, maxBytes int64, userAgent string) *Manage
 		entries:  map[string]*entry{},
 		kitty:    map[kittyKey]uint32{},
 		want:     map[kittyKey]bool{},
+		wake:     make(chan struct{}, 1),
 		nextID:   0x7a0001, // arbitrary non-zero base, distinct from other apps
 	}
 }
@@ -317,7 +319,13 @@ func (m *Manager) render(url string, cols, rows, kind int) (string, bool) {
 		if id, ok := m.kitty[kk]; ok {
 			return KittyPlaceholders(id, cols, rows), true
 		}
-		m.want[kk] = true // upload on the next Flush; half-blocks meanwhile
+		if !m.want[kk] { // upload on the next Flush; half-blocks meanwhile
+			m.want[kk] = true
+			select {
+			case m.wake <- struct{}{}:
+			default: // a wake-up is already pending
+			}
+		}
 	}
 	k := [3]int{cols, rows, kind}
 	if s, ok := e.renders[k]; ok {
@@ -333,6 +341,11 @@ func (m *Manager) render(url string, cols, rows, kind int) (string, bool) {
 	e.renders[k] = s
 	return s, true
 }
+
+// Wake receives when a render has queued Kitty uploads. Renders happen in
+// View, which can't return commands, so the UI waits on this to Flush right
+// after the frame that needs an upload rather than at its next update.
+func (m *Manager) Wake() <-chan struct{} { return m.wake }
 
 // HasPending reports whether renders requested Kitty uploads.
 func (m *Manager) HasPending() bool {

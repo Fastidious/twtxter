@@ -190,10 +190,10 @@ type (
 		ev core.SyncEvent
 		ok bool
 	}
-	tickMsg       time.Time
-	spinMsg       struct{}
-	flushMediaMsg struct{}
-	changeMsg     struct {
+	tickMsg      time.Time
+	spinMsg      struct{}
+	mediaWakeMsg struct{}
+	changeMsg    struct {
 		ch  core.Change
 		err error
 	}
@@ -215,7 +215,7 @@ type (
 
 // Init starts loading, syncing and the clock.
 func (a *App) Init() tea.Cmd {
-	cmds := []tea.Cmd{tea.RequestBackgroundColor, a.reload(), a.startSync(false), a.tick()}
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, a.reload(), a.startSync(false), a.tick(), a.waitMedia()}
 	for _, w := range a.warnings {
 		cmds = append(cmds, a.toast(toastWarn, w))
 	}
@@ -270,9 +270,6 @@ func waitSync(ch chan core.SyncEvent) tea.Cmd {
 // Update handles messages.
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
-	if _, ok := msg.(flushMediaMsg); !ok && a.media.HasPending() {
-		cmds = append(cmds, a.flushMedia())
-	}
 	switch msg := msg.(type) {
 	case tea.ModeReportMsg:
 		// The same test Bubble Tea uses to switch its renderer to graphemes.
@@ -326,14 +323,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, a.spin())
 		}
 
-	case flushMediaMsg:
-		cmds = append(cmds, a.flushMedia())
+	case mediaWakeMsg:
+		cmds = append(cmds, a.flushMedia(), a.waitMedia())
 
 	case media.LoadedMsg:
 		a.cache = map[string]string{}
-		if msg.Err == nil && a.media.Caps.Inline == media.ProtoKitty {
-			cmds = append(cmds, tea.Tick(40*time.Millisecond, func(time.Time) tea.Msg { return flushMediaMsg{} }))
-		}
 
 	case changeMsg:
 		cmds = append(cmds, a.onChange(msg))
@@ -416,6 +410,20 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	cmds = append(cmds, a.mediaCmd(a.ensureMedia()))
 	return a, tea.Batch(cmds...)
+}
+
+// waitMedia waits for a frame to queue Kitty uploads (see media.Wake);
+// mediaWakeMsg flushes them and waits again. One wait is outstanding at a
+// time.
+func (a *App) waitMedia() tea.Cmd {
+	if a.media.Caps.Inline != media.ProtoKitty {
+		return nil
+	}
+	wake := a.media.Wake()
+	return func() tea.Msg {
+		<-wake
+		return mediaWakeMsg{}
+	}
 }
 
 func (a *App) flushMedia() tea.Cmd {

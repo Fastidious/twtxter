@@ -65,6 +65,24 @@ func TestKittyPipeline(t *testing.T) {
 	if m.Flush() != "" {
 		t.Errorf("upload sent twice")
 	}
+	// Queuing an upload wakes whoever flushes; queuing it again while it's
+	// pending doesn't block or wake twice.
+	select {
+	case <-m.Wake():
+	default:
+	}
+	m.Avatar(u, 8, 4)
+	m.Avatar(u, 8, 4)
+	select {
+	case <-m.Wake():
+	default:
+		t.Fatal("queued upload didn't wake")
+	}
+	select {
+	case <-m.Wake():
+		t.Error("woke twice for one upload")
+	default:
+	}
 }
 
 func TestHalfBlockAndFit(t *testing.T) {

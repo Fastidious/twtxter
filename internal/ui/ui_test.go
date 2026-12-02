@@ -1448,3 +1448,37 @@ func TestRenameFollowedFeed(t *testing.T) {
 		}
 	}
 }
+
+// An avatar already loaded at one size and then shown at another (a
+// profile card) is uploaded right after the frame that needs it, not at
+// the next key press or clock tick.
+func TestKittyUploadFollowsFrame(t *testing.T) {
+	h := newHarness(t, media.ProtoKitty)
+	h.size(160, 48)
+	h.screen() // load the avatars on screen
+	h.app.Update(mediaWakeMsg{})
+	select {
+	case <-h.app.media.Wake():
+	default:
+	}
+	if h.app.media.HasPending() {
+		t.Fatal("uploads pending before the test")
+	}
+	h.key("6", "down") // a feed: its profile card has a larger avatar
+	_ = h.app.View()
+	if !h.app.media.HasPending() {
+		t.Fatal("the profile card queued no upload; the test no longer exercises it")
+	}
+	select {
+	case <-h.app.media.Wake():
+	case <-time.After(time.Second):
+		t.Fatal("a frame queued an upload and nothing woke to send it")
+	}
+	h.app.Update(mediaWakeMsg{})
+	if h.app.media.HasPending() {
+		t.Error("the wake-up didn't flush the upload")
+	}
+	if s := h.app.View().Content; !strings.Contains(s, "\U0010EEEE") {
+		t.Error("no Kitty placeholders after the upload")
+	}
+}
