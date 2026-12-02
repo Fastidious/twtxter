@@ -13,12 +13,15 @@ LDFLAGS   := -s -w $(if $(VERSION),-X main.version=$(VERSION))
 DEMO_DIR  ?= $(CURDIR)/.demo
 DEMO_ADDR ?= 127.0.0.1:8765
 FUZZTIME  ?= 30s
+# The goreleaser that `make snapshot` and `make release` run, at a pinned
+# version; GORELEASER=goreleaser uses one on the PATH instead.
+GORELEASER ?= $(GO) run github.com/goreleaser/goreleaser/v2@v2.20.2
 
 .DEFAULT_GOAL := build
-.PHONY: help build install run demo test race cover fuzz perf vet fmt fmt-check tidy check clean
+.PHONY: help build install run demo test race cover fuzz perf vet fmt fmt-check tidy check snapshot snapshot-signed release clean
 
 help: ## Show this help
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[1m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[1m%-16s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 build: ## Build bin/twtxter
 	$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN)/$(APP) ./cmd/$(APP)
@@ -69,5 +72,14 @@ tidy: ## Tidy go.mod and go.sum
 
 check: fmt-check vet test ## Formatting, vet and tests (what CI should run)
 
-clean: ## Remove build output and demo data
-	rm -rf $(BIN) $(DEMO_DIR)
+snapshot: ## Build every release archive into dist/, publishing nothing
+	$(GORELEASER) release --snapshot --clean
+
+snapshot-signed: ## The same, with the macOS binaries signed and notarised
+	GORELEASER="$(GORELEASER)" scripts/release.sh --snapshot
+
+release: ## Tag the next version (TAG=v0.2.0 picks one) and publish it
+	GORELEASER="$(GORELEASER)" scripts/release.sh $(TAG)
+
+clean: ## Remove build output, release archives and demo data
+	rm -rf $(BIN) dist $(DEMO_DIR)

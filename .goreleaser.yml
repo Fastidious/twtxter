@@ -1,0 +1,75 @@
+# twtxter's releases on git.mills.io. `make release` tags the next version
+# and publishes it (scripts/release.sh); `make snapshot` builds the same
+# archives into dist/ without publishing anything.
+version: 2
+
+project_name: twtxter
+
+# GITEA_TOKEN is the only token read, even when a GitHub one is set too.
+force_token: gitea
+
+builds:
+  - id: twtxter
+    binary: twtxter
+    main: ./cmd/twtxter
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    # The version `make build` gives the tagged commit: 0.1.0 for v0.1.0.
+    # Go records the commit itself, which twtxter shows next to it.
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    # Files dated by the commit, so the same tag builds the same archives.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+# Signs the macOS binaries with the Developer ID in MACOS_SIGN_P12, with
+# the hardened runtime, and has Apple notarise them before they are
+# archived. scripts/release.sh sets these from the signing directory;
+# without MACOS_SIGN_P12 (make snapshot) the binaries keep the Go
+# linker's ad-hoc signature.
+notarize:
+  macos:
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      ids:
+        - twtxter
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
+      notarize:
+        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
+        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
+        key: "{{ .Env.MACOS_NOTARY_KEY }}"
+        wait: true
+        # The longest Apple lets the notary token live.
+        timeout: 20m
+
+archives:
+  - formats:
+      - tar.gz
+    files:
+      - README.md
+      - LICENSE
+
+checksum:
+  name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
+
+changelog:
+  use: git
+  sort: asc
+
+release:
+  gitea:
+    owner: fastidious
+    name: twtxter
+  name_template: "{{ .Tag }}"
+
+gitea_urls:
+  api: https://git.mills.io/api/v1/
+  download: https://git.mills.io

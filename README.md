@@ -42,6 +42,13 @@ microblog made of plain text files. It is built with Bubble Tea v2.
 
 ## Install
 
+Download the archive for your system from the
+[releases](https://git.mills.io/fastidious/twtxter/releases) (macOS and
+Linux, amd64 and arm64), check it against the checksums file, and put
+`twtxter` on your PATH. The macOS binaries are signed and notarised.
+
+Or build it from source:
+
 ```sh
 make install    # or: make build, which puts the binary in bin/twtxter (Go 1.27+)
 twtxter
@@ -247,6 +254,30 @@ The code is organised by layer:
 | `internal/core` | sync, the in-memory index, threads, discovery and publishing |
 | `internal/media` | terminal probing and image rendering |
 | `internal/ui` | Bubble Tea models |
+
+### Releasing
+
+```sh
+make snapshot          # every release archive into dist/, nothing published
+make snapshot-signed   # the same, with the macOS binaries signed and notarised
+make release           # tag the next version, push the tag, publish the release
+make release TAG=v0.2.0
+```
+
+`make release` runs from a clean `main` that matches origin, runs the
+tests, then makes and pushes the tag; goreleaser
+([.goreleaser.yml](.goreleaser.yml)) builds the archives and publishes
+them on git.mills.io. The notes are `docs/releases/<tag>.md` when there is
+one (or the file `NOTES=<file>` names), else the commits since the last
+tag. It needs `GITEA_TOKEN`, with the `write:repository` scope.
+
+The macOS binaries are signed with a Developer ID and notarised by Apple,
+which takes a few minutes. The signing files are wisp's:
+`~/.config/wisp-signing/notary.env` (or `$SIGNING_DIR/notary.env`) names
+the Developer ID `.p12` and an App Store Connect API key, and the `.p12`'s
+password is in the login keychain as `wisp-developer-id-p12` (see
+[scripts/release.sh](scripts/release.sh)). `UNSIGNED=1` releases without
+them.
 
 ## License
 
