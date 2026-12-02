@@ -159,7 +159,7 @@ refresh = ["f5"]
 | `sync.interval` | `"10m"` | minimum time between fetches of a feed |
 | `sync.respect_refresh` | `true` | honor a feed's `# refresh` when it is longer |
 | `sync.concurrency`, `sync.timeout` | `8`, `"20s"` | parallel fetches and per-request timeout |
-| `ui.theme` | `"twtxter"` | `twtxter`, `catppuccin`, `tokyonight`, `gruvbox`, `ansi` or a custom theme name |
+| `ui.theme` | `"twtxter"` | `twtxter`, `catppuccin`, `tokyonight`, `gruvbox`, `ansi` or a custom theme name. Picking a theme (`T` or the palette) saves it here |
 | `ui.mode` | `"auto"` | `auto` follows the terminal background; `dark`, `light` |
 | `ui.timeline` | `"chronological"` | or `grouped`. `g` switches for the session only; the palette's "Always open the timeline …" saves the current one here |
 | `ui.thread_view` | `"tree"` | or `flat`. `t` switches for the session only; the palette's "Always show threads …" saves the current one here |

@@ -1294,3 +1294,34 @@ func TestVersionLabel(t *testing.T) {
 		t.Errorf("with commit = %q", got)
 	}
 }
+
+// A theme picked in the palette is saved, so the next start uses it.
+func TestPickedThemeSticks(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := config.WriteNew(cfgPath, h.app.cfg.Me, ""); err != nil {
+		t.Fatal(err)
+	}
+	h.app.cfg.Path = cfgPath
+	h.key("ctrl+p")
+	for _, r := range "theme: gruvbox" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	h.key("enter")
+	if h.app.theme.Name != "gruvbox" {
+		t.Fatalf("theme = %q, want gruvbox", h.app.theme.Name)
+	}
+	cfg, _, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UI.Theme != "gruvbox" {
+		t.Errorf("saved theme = %q, want gruvbox", cfg.UI.Theme)
+	}
+	// A new session with that config starts with it.
+	app := New(Options{Service: h.svc, Config: cfg, Paths: h.app.paths, Caps: h.app.media.Caps, Version: "test"})
+	if app.theme.Name != "gruvbox" {
+		t.Errorf("next start uses theme %q, want gruvbox", app.theme.Name)
+	}
+}

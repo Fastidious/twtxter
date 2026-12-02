@@ -48,6 +48,13 @@ func SetThreadView(path, mode string) error {
 	}, func(c *Config) bool { return c.UI.ThreadView == mode })
 }
 
+// SetTheme updates [ui] theme in place.
+func SetTheme(path, name string) error {
+	return edit(path, func(lines []string) []string {
+		return setKey(lines, "ui", "theme", strconv.Quote(name))
+	}, func(c *Config) bool { return c.UI.Theme == name })
+}
+
 // edit applies change to the file's lines, verifies the result parses and
 // passes ok, then replaces the file atomically.
 func edit(path string, change func([]string) []string, ok func(*Config) bool) error {

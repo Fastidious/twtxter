@@ -353,7 +353,14 @@ func (a *App) setTheme(name string) tea.Cmd {
 	}
 	a.theme = th
 	a.applyTheme()
-	return a.toast(toastInfo, "Theme: "+th.Name+" (set ui.theme to keep it)")
+	// Keep it for next time.
+	if name != a.cfg.UI.Theme && a.cfg.Path != "" {
+		if err := config.SetTheme(a.cfg.Path, name); err != nil {
+			return a.toast(toastErr, "Theme: "+th.Name+" (couldn't save it: "+err.Error()+")")
+		}
+		a.cfg.UI.Theme = name
+	}
+	return a.toast(toastOK, "Theme: "+th.Name)
 }
 
 func (a *App) navigate(act Action) tea.Cmd {

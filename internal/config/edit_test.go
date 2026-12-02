@@ -121,6 +121,22 @@ func TestTrailingComment(t *testing.T) {
 	}
 }
 
+func TestSetTheme(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(p, []byte(Render(Me{Nick: "me", URL: "https://me.example/twtxt.txt", FeedFile: "/tmp/t.txt"}, "")), 0o644)
+	if err := SetTheme(p, "gruvbox"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := Load(p)
+	if err != nil || cfg.UI.Theme != "gruvbox" || cfg.UI.ThreadView != "tree" {
+		t.Fatalf("cfg.UI = %+v, err %v", cfg.UI, err)
+	}
+	b, _ := os.ReadFile(p)
+	if !strings.Contains(string(b), "\ntheme = \"gruvbox\"         # twtxter | catppuccin") {
+		t.Errorf("theme line not updated in place, comment kept:\n%s", b)
+	}
+}
+
 func TestSetThreadView(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.toml")
 	os.WriteFile(p, []byte(Render(Me{Nick: "me", URL: "https://me.example/twtxt.txt", FeedFile: "/tmp/t.txt"}, "")), 0o644)
