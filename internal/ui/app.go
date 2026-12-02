@@ -229,9 +229,10 @@ type (
 		err   error
 	}
 	searchMsg struct {
-		query string
-		twts  []*store.Twt
-		err   error
+		query   string
+		twts    []*store.Twt
+		err     error
+		refresh bool // the same search again, after a reload
 	}
 	errMsg  struct{ err error }
 	infoMsg string
@@ -380,6 +381,17 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case searchMsg:
+		if msg.refresh {
+			if msg.err == nil && msg.query == a.searchQuery {
+				a.search = msg.twts
+				if a.view.kind == vSearch {
+					off := a.list.offset
+					a.list.setItems(a.buildItems(), a.list.selectedKey())
+					a.list.offset = min(off, a.list.cursor)
+				}
+			}
+			break
+		}
 		if msg.err != nil {
 			cmds = append(cmds, a.toast(toastErr, "Search: "+msg.err.Error()))
 			break
@@ -612,6 +624,10 @@ func (a *App) applyIndex(ix *core.Index) tea.Cmd {
 	off := a.list.offset
 	a.list.setItems(a.buildItems(), keep)
 	a.list.offset = min(off, a.list.cursor)
+	// Search results follow edits and deletes: run the search again.
+	if a.searchQuery != "" {
+		cmds = append(cmds, a.runSearch(a.searchQuery, true))
+	}
 	if a.thread.root != "" {
 		a.thread.rebuild(ix)
 		cmds = append(cmds, a.gapFill())
@@ -627,6 +643,20 @@ func (a *App) applyIndex(ix *core.Index) tea.Cmd {
 		cmds = append(cmds, a.peekSuggestions())
 	}
 	return tea.Batch(cmds...)
+}
+
+// runSearch finds twts matching q in the background. A refresh updates
+// the results in place instead of opening them.
+func (a *App) runSearch(q string, refresh bool) tea.Cmd {
+	st := a.svc.Store
+	return func() tea.Msg {
+		ids, err := st.Search(q, 300)
+		if err != nil {
+			return searchMsg{query: q, err: err, refresh: refresh}
+		}
+		twts, err := st.TwtsByIDs(ids)
+		return searchMsg{query: q, twts: twts, err: err, refresh: refresh}
+	}
 }
 
 // freshMentions returns the unread mentions in ix that weren't in the

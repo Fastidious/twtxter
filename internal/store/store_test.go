@@ -49,20 +49,22 @@ func TestStoreLifecycle(t *testing.T) {
 	if err != nil || len(res.New) != 2 {
 		t.Fatalf("apply: %v %+v", err, res)
 	}
-	// Re-applying without b marks it absent and reports nothing new.
+	all, err := s.AllTwts()
+	if err != nil || len(all) != 2 || all[0].Subject != a.Hash {
+		t.Fatalf("all: %v %+v", err, all)
+	}
+	// Re-applying without b reports nothing new and forgets b: nothing
+	// hangs off it (see TestDeadTwts).
 	res, err = s.ApplyFeed(ctx, f.ID, meta, u, []IncomingTwt{a}, false)
 	if err != nil || len(res.New) != 0 {
 		t.Fatalf("reapply: %v %+v", err, res)
 	}
-	all, err := s.AllTwts()
-	if err != nil || len(all) != 2 {
-		t.Fatalf("all: %v %d", err, len(all))
+	all, err = s.AllTwts()
+	if err != nil || len(all) != 1 || all[0].Hash != a.Hash || !all[0].Present {
+		t.Fatalf("all: %v %+v", err, all)
 	}
-	if all[0].Present || !all[1].Present || all[0].Subject != a.Hash {
-		t.Errorf("present/subject wrong: %+v %+v", all[0], all[1])
-	}
-	if all[1].Created.Format(time.RFC3339) != "2024-01-01T10:00:00+01:00" {
-		t.Errorf("offset lost: %s", all[1].Created)
+	if all[0].Created.Format(time.RFC3339) != "2024-01-01T10:00:00+01:00" {
+		t.Errorf("offset lost: %s", all[0].Created)
 	}
 	// Following joe by another name than the feed's nick isn't a change.
 	fd, _ := s.FeedByID(f.ID)
@@ -121,6 +123,126 @@ func TestStoreLifecycle(t *testing.T) {
 	due, _ = s.DueFeeds(time.Now(), KindFollow)
 	if len(due) != 1 || due[0].ETag != "x" {
 		t.Errorf("due = %+v", due)
+	}
+}
+
+// A twt that leaves its feed (deleted, or replaced by an edit) is
+// forgotten, unless a live reply hangs off it or it's bookmarked; one kept
+// is never found by search.
+func TestDeadTwts(t *testing.T) {
+	s, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	me, bob := "https://me.example/twtxt.txt", "https://bob.example/twtxt.txt"
+	mf, _ := s.UpsertFeed(me, KindOwn, "me")
+	bf, _ := s.UpsertFeed(bob, KindFollow, "bob")
+	apply := func(f *Feed, url string, twts ...IncomingTwt) {
+		t.Helper()
+		if _, err := s.ApplyFeed(ctx, f.ID, twtxt.Metadata{}, url, twts, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type state struct{ present, archived bool }
+	rows := func() map[string]state {
+		t.Helper()
+		all, err := s.AllTwts()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]state{}
+		for _, tw := range all {
+			out[tw.Text] = state{tw.Present, tw.Archived}
+		}
+		return out
+	}
+	found := func(q string) int {
+		t.Helper()
+		ids, err := s.Search(q, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(ids)
+	}
+
+	// An edit: the old version goes, the new one is found.
+	typo := incoming(t, me, "2024-01-01T10:00:00Z", "helo wrold")
+	fixed := incoming(t, me, "2024-01-01T10:00:00Z", "hello world")
+	apply(mf, me, typo)
+	apply(mf, me, fixed)
+	if r := rows(); len(r) != 1 || !r["hello world"].present {
+		t.Fatalf("edit left %+v", r)
+	}
+	if found("wrold") != 0 || found("world") != 1 {
+		t.Errorf("search after edit: wrold %d, world %d", found("wrold"), found("world"))
+	}
+
+	// A deleted twt that bob replied to stays for the conversation, and so
+	// does one in between: root ← mid ← bob's reply.
+	root := incoming(t, me, "2024-01-02T10:00:00Z", "root thought")
+	mid := incoming(t, me, "2024-01-02T11:00:00Z", "(#"+root.Hash+") mid thought")
+	reply := incoming(t, bob, "2024-01-02T12:00:00Z", "(#"+mid.Hash+") @<me "+me+"> bob agrees")
+	apply(mf, me, fixed, root, mid)
+	apply(bf, bob, reply)
+	apply(mf, me, fixed)
+	r := rows()
+	if _, ok := r["root thought"]; !ok || r["root thought"].present {
+		t.Errorf("root under a live reply chain: %+v", r)
+	}
+	if _, ok := r["(#"+root.Hash+") mid thought"]; !ok {
+		t.Errorf("mid under a live reply dropped: %+v", r)
+	}
+	if found("thought") != 0 {
+		t.Errorf("deleted placeholders found by search")
+	}
+	// Once bob deletes his reply, nothing needs them.
+	apply(bf, bob)
+	if r := rows(); len(r) != 1 {
+		t.Errorf("placeholders outlived their replies: %+v", r)
+	}
+
+	// A bookmark keeps a deleted twt.
+	keep := incoming(t, me, "2024-01-03T10:00:00Z", "keep this")
+	apply(mf, me, fixed, keep)
+	s.ToggleBookmark(keep.Hash)
+	apply(mf, me, fixed)
+	if _, ok := rows()["keep this"]; !ok {
+		t.Errorf("bookmarked twt forgotten")
+	}
+
+	// Twts that moved into an archive aren't gone.
+	old := incoming(t, me, "2023-01-01T10:00:00Z", "old news")
+	apply(mf, me, old, fixed)
+	if err := s.MarkArchived(mf.ID, old.Hash); err != nil {
+		t.Fatal(err)
+	}
+	apply(mf, me, fixed)
+	if st := rows()["old news"]; !st.archived || st.present {
+		t.Errorf("archived twt: %+v", st)
+	}
+	if found("news") != 1 {
+		t.Errorf("archived twt not found by search")
+	}
+
+	// A feed's archive brings back twts that left the feed for it: a kept
+	// one is flagged archived, a forgotten one comes back.
+	gone := incoming(t, bob, "2023-06-01T10:00:00Z", "bob's old twt")
+	held := incoming(t, bob, "2023-06-02T10:00:00Z", "bob's old root")
+	answer := incoming(t, me, "2023-06-03T10:00:00Z", "(#"+held.Hash+") answer")
+	apply(bf, bob, gone, held)
+	apply(mf, me, fixed, answer)
+	apply(bf, bob)
+	if r := rows(); r["bob's old root"].archived {
+		t.Fatalf("not archived yet: %+v", r)
+	}
+	if _, err := s.ApplyFeed(ctx, bf.ID, twtxt.Metadata{}, bob, []IncomingTwt{gone, held}, true); err != nil {
+		t.Fatal(err)
+	}
+	r = rows()
+	if !r["bob's old twt"].archived || !r["bob's old root"].archived {
+		t.Errorf("archive load: %+v", r)
 	}
 }
 

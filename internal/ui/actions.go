@@ -167,15 +167,7 @@ func (a *App) do(act Action) tea.Cmd {
 			if q == "" {
 				return nil
 			}
-			st := a.svc.Store
-			return func() tea.Msg {
-				ids, err := st.Search(q, 300)
-				if err != nil {
-					return searchMsg{err: err}
-				}
-				twts, err := st.TwtsByIDs(ids)
-				return searchMsg{query: q, twts: twts, err: err}
-			}
+			return a.runSearch(q, false)
 		})
 	case ActPalette:
 		return a.openPalette()

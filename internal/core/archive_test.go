@@ -75,6 +75,19 @@ func TestArchiveWaitsUntilOnline(t *testing.T) {
 	if n, _ := fx.svc.LocalEntries(); n != 12 {
 		t.Errorf("local entries = %d, want 12", n)
 	}
+	// The store keeps the archived twts as archived, not as gone.
+	all, _ := fx.svc.Store.AllTwts()
+	archived := 0
+	for _, tw := range all {
+		if tw.Archived {
+			archived++
+		} else if !tw.Present {
+			t.Errorf("archived twt %q left behind as gone", tw.Text)
+		}
+	}
+	if len(all) != 12 || archived != 8 {
+		t.Errorf("store holds %d twts, %d archived; want 12, 8", len(all), archived)
+	}
 }
 
 // Importing a feed follows its archive chain within its folder.

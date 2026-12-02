@@ -67,12 +67,15 @@ func (s *Store) TwtsByIDs(ids []int64) ([]*Twt, error) {
 }
 
 // Search runs a full-text query and returns matching twt IDs, best first.
+// Twts that left their feed (kept only for their conversation) aren't
+// found.
 func (s *Store) Search(query string, limit int) ([]int64, error) {
 	match := ftsQuery(query)
 	if match == "" {
 		return nil, nil
 	}
-	rows, err := s.db.Query(`SELECT rowid FROM twts_fts WHERE twts_fts MATCH ? ORDER BY rank LIMIT ?`, match, limit)
+	rows, err := s.db.Query(`SELECT twts_fts.rowid FROM twts_fts JOIN twts t ON t.id = twts_fts.rowid
+		WHERE twts_fts MATCH ? AND (t.present = 1 OR t.archived = 1) ORDER BY rank LIMIT ?`, match, limit)
 	if err != nil {
 		return nil, err
 	}

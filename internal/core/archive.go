@@ -105,14 +105,27 @@ func (s *Service) FinishArchive(ctx context.Context) (Change, error) {
 	if !sameTwts(p.Feed, arc.Parse()) {
 		return Change{}, &ArchiveWaiting{Name: name, URL: url, Err: errors.New("the file there is another one")}
 	}
+	var moved []string
 	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
-		n := ff.TrimArchived(arc, s.OwnHashURL(ff), name)
+		hashURL := s.OwnHashURL(ff)
+		for _, t := range arc.Parse().Twts {
+			h, _ := twtxt.Hash(hashURL, t.Created, t.Text)
+			moved = append(moved, h)
+		}
+		n := ff.TrimArchived(arc, hashURL, name)
 		return Change{Action: "archive", Files: []string{path}, Summary: fmt.Sprintf("archived %d old twts into %s", n, name)}, nil
 	})
 	if err != nil {
 		return ch, err
 	}
 	_ = s.Store.Set(s.pendingKey(), "")
+	// The twts leave your feed for the archive: they aren't gone, so the
+	// sync below must not forget them.
+	if own, err := s.Store.FeedByURL(s.Cfg.Me.URL); err == nil && own != nil {
+		if err := s.Store.MarkArchived(own.ID, moved...); err != nil {
+			return ch, err
+		}
+	}
 	_, err = s.SyncOwn(ctx)
 	return ch, err
 }

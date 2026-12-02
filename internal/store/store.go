@@ -204,6 +204,8 @@ var migrations = []string{
 	// that failure's backoff; fetch them at the next sync instead.
 	`UPDATE feeds SET next_fetch = 0, failures = 0
 		WHERE error LIKE 'unsupported URL "gemini://%' OR error LIKE 'unsupported URL "gopher://%'`,
+	// Twts gone from their feed, which ApplyFeed purges unless needed.
+	`CREATE INDEX twts_dead ON twts(hash) WHERE present = 0 AND archived = 0`,
 }
 
 func (s *Store) migrate() error {
@@ -433,7 +435,8 @@ type UpdateResult struct {
 
 // ApplyFeed replaces the feed's metadata and twt set with a freshly parsed
 // version. With archive set, twts are added from an archive feed: nothing is
-// marked absent and they are flagged archived.
+// marked absent and they are flagged archived. Twts that left the feed are
+// forgotten unless still needed (see purgeDead).
 func (s *Store) ApplyFeed(ctx context.Context, feedID int64, meta twtxt.Metadata, hashURL string, twts []IncomingTwt, archive bool) (UpdateResult, error) {
 	var res UpdateResult
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -473,6 +476,13 @@ func (s *Store) ApplyFeed(ctx context.Context, feedID int64, meta twtxt.Metadata
 		return res, err
 	}
 	defer upd.Close()
+	// A twt already known from the feed is in this archive now; it's kept
+	// like the twts the archive adds.
+	arc, err := tx.Prepare(`UPDATE twts SET archived = 1, present = 1 WHERE feed_id = ? AND hash = ? AND archived = 0`)
+	if err != nil {
+		return res, err
+	}
+	defer arc.Close()
 	men, err := tx.Prepare(`INSERT OR IGNORE INTO mentions(twt_id, target) VALUES (?, ?)`)
 	if err != nil {
 		return res, err
@@ -497,9 +507,56 @@ func (s *Store) ApplyFeed(ctx context.Context, feedID int64, meta twtxt.Metadata
 			if _, err := upd.Exec(feedID, t.Hash); err != nil {
 				return res, err
 			}
+		} else if _, err := arc.Exec(feedID, t.Hash); err != nil {
+			return res, err
+		}
+	}
+	if !archive {
+		if _, err := tx.Exec(purgeDead); err != nil {
+			return res, err
 		}
 	}
 	return res, tx.Commit()
+}
+
+// purgeDead forgets twts that left their feed (deleted, or replaced by an
+// edit) and aren't in an archive. One stays only while it's still needed:
+// a live reply hangs off it, directly or through other such twts, so its
+// conversation shows it as deleted, or you bookmarked it. The reply lookup
+// repeats twts_subject's condition so it can use that partial index.
+const purgeDead = `WITH RECURSIVE needed(hash) AS (
+		SELECT d.hash FROM twts d WHERE d.present = 0 AND d.archived = 0
+			AND EXISTS (SELECT 1 FROM twts r WHERE r.subject = d.hash AND r.subject != '' AND (r.present = 1 OR r.archived = 1))
+		UNION
+		SELECT d.hash FROM twts d JOIN twts r ON r.subject = d.hash JOIN needed n ON n.hash = r.hash
+			WHERE d.present = 0 AND d.archived = 0
+	)
+	DELETE FROM twts WHERE present = 0 AND archived = 0
+		AND hash NOT IN (SELECT hash FROM needed)
+		AND hash NOT IN (SELECT hash FROM bookmarks)`
+
+// MarkArchived records that twts of a feed moved out of it into one of its
+// archives: they aren't gone, only no longer in the feed itself.
+func (s *Store) MarkArchived(feedID int64, hashes ...string) error {
+	if len(hashes) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	st, err := tx.Prepare(`UPDATE twts SET archived = 1, present = 0 WHERE feed_id = ? AND hash = ?`)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	for _, h := range hashes {
+		if _, err := st.Exec(feedID, h); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // MarkAllRead marks the given twts read (by hash) without touching others.

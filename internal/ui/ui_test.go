@@ -1156,6 +1156,62 @@ func TestSearchResultsTakeFocus(t *testing.T) {
 	}
 }
 
+// Open search results follow edits and deletes of the twts they show.
+func TestSearchFollowsEdits(t *testing.T) {
+	h := newHarness(t, media.ProtoHalfBlock)
+	h.size(160, 40)
+	ctx := context.Background()
+	// reload installs a fresh index, as after a change, and delivers the
+	// search refresh it asks for.
+	reload := func() {
+		t.Helper()
+		ix, err := h.svc.BuildIndex()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, cmd := h.app.Update(indexMsg{ix: ix})
+		for _, msg := range runCmd(cmd) {
+			if m, ok := msg.(searchMsg); ok {
+				h.app.Update(m)
+			}
+		}
+	}
+	results := func() []string {
+		var out []string
+		for _, tw := range h.app.search {
+			out = append(out, tw.Text)
+		}
+		return out
+	}
+	ch, err := h.svc.Post(ctx, "zebra crosing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reload()
+	h.app.Update(h.app.runSearch("zebra", false)())
+	if got := results(); len(got) != 1 || h.app.view.kind != vSearch {
+		t.Fatalf("search = %q (view %v)", got, h.app.view.kind)
+	}
+	ch, err = h.svc.Edit(ctx, ch.Hash, "zebra crossing", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reload()
+	if got := results(); len(got) != 1 || got[0] != "zebra crossing" {
+		t.Fatalf("after the edit, search = %q", got)
+	}
+	if _, err := h.svc.Delete(ctx, ch.Hash); err != nil {
+		t.Fatal(err)
+	}
+	reload()
+	if got := results(); len(got) != 0 {
+		t.Fatalf("after the delete, search = %q", got)
+	}
+	if !strings.Contains(ansi.Strip(h.app.View().Content), "No twts match") {
+		t.Errorf("results list not rebuilt:\n%s", ansi.Strip(h.app.View().Content))
+	}
+}
+
 func TestProfileHint(t *testing.T) {
 	h := newHarness(t, media.ProtoIdenticon)
 	h.size(200, 48)
