@@ -1087,7 +1087,7 @@ func (a *App) listUnread() int {
 				n++
 			}
 		case convItem:
-			n += v.c.Unread
+			n += v.c.Unread()
 		}
 	}
 	return n

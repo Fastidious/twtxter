@@ -423,9 +423,15 @@ type Conversation struct {
 	Root         string
 	RootTwt      *store.Twt // nil when the root is not known
 	Latest       *store.Twt
-	Count        int // twts in the conversation that are in the input list
-	Unread       int
-	Participants []string // feed URLs, most recent first
+	Count        int          // twts in the conversation that are in the input list
+	Twts         []*store.Twt // those twts, newest first
+	Participants []string     // feed URLs, most recent first
+}
+
+// Unread counts the conversation's unread twts. It reads their current
+// state, so it follows marking twts read without regrouping.
+func (c *Conversation) Unread() int {
+	return UnreadCount(c.Twts)
 }
 
 // Group groups twts by conversation, ordered by latest activity.
@@ -441,9 +447,7 @@ func (ix *Index) Group(twts []*store.Twt) []*Conversation {
 			order = append(order, c)
 		}
 		c.Count++
-		if !t.Read {
-			c.Unread++
-		}
+		c.Twts = append(c.Twts, t)
 		found := false
 		for _, p := range c.Participants {
 			if p == t.FeedURL {
@@ -485,6 +489,28 @@ func (ix *Index) Participated() []*Conversation {
 		}
 	}
 	return out
+}
+
+// SetRead sets the read state of every twt with hash, keeping the unread
+// counts of their feeds in step. It reports whether anything changed.
+func (ix *Index) SetRead(hash string, read bool) bool {
+	changed := false
+	for _, t := range ix.ByHash[hash] {
+		if t.Read == read {
+			continue
+		}
+		t.Read = read
+		changed = true
+		// Feed counts cover present twts only (see store.Feeds).
+		if f := ix.Feeds[t.FeedID]; f != nil && t.Present {
+			if read {
+				f.Unread = max(f.Unread-1, 0)
+			} else {
+				f.Unread++
+			}
+		}
+	}
+	return changed
 }
 
 // UnreadCount counts unread twts in a list.

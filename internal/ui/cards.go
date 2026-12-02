@@ -334,8 +334,13 @@ func (a *App) linkLines(links []twtxt.Link, width int) []string {
 // compact inbox rows; full renders are for the reading pane.
 func (a *App) drawItem(it item, width int, sel bool, full bool) string {
 	key := fmt.Sprintf("%s|%d|%t|%t|%t", it.key(), width, sel, full, sel && a.inactiveSel)
-	if tw, ok := it.(twtItem); ok {
-		key += fmt.Sprintf("|%t|%t|%t", tw.t.Read, tw.t.Marked, a.raw[tw.t.ID])
+	switch v := it.(type) {
+	case twtItem:
+		key += fmt.Sprintf("|%t|%t|%t", v.t.Read, v.t.Marked, a.raw[v.t.ID])
+	case convItem: // unread counts change as twts are read
+		key += fmt.Sprintf("|%d", v.c.Unread())
+	case feedItem:
+		key += fmt.Sprintf("|%d", v.f.Unread)
 	}
 	if s, ok := a.cache[key]; ok {
 		return s

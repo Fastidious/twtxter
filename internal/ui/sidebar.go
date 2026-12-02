@@ -67,7 +67,7 @@ func (s *sidebar) build(ix *core.Index, current view) {
 	mentions := core.UnreadCount(ix.Mentions())
 	threadsUnread := 0
 	for _, c := range ix.Participated() {
-		threadsUnread += c.Unread
+		threadsUnread += c.Unread()
 	}
 	items := []sideItem{
 		{v: view{kind: vTimeline}, count: unreadTL},

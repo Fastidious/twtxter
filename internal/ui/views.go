@@ -294,7 +294,9 @@ func (a *App) renderPreview(f *store.Feed, sg *core.Suggestion, width, height in
 	return strings.Join(out, "\n")
 }
 
-// syncThread points the thread pane at the list selection and marks it read.
+// syncThread points the thread pane at the list selection and, with
+// mark_read = "on-select", marks the twt it lands on read: the selected twt,
+// or for a conversation the twt the pane opens at.
 func (a *App) syncThread() tea.Cmd {
 	var t *store.Twt
 	switch it := a.list.selected().(type) {
@@ -304,7 +306,7 @@ func (a *App) syncThread() tea.Cmd {
 		// Like opening a mail thread: land on the first unread twt, or
 		// the latest one when everything has been read.
 		t = it.c.Latest
-		if it.c.Unread > 0 {
+		if it.c.Unread() > 0 {
 			for _, n := range a.ix.Thread(it.c.Root).Flat() {
 				if !n.Twt.Read && (n.Twt.Present || n.Twt.Archived) {
 					t = n.Twt
@@ -314,21 +316,26 @@ func (a *App) syncThread() tea.Cmd {
 		}
 	}
 	a.thread.show(a.ix, t)
+	var mark tea.Cmd
 	if t != nil && a.cfg.UI.MarkRead == "on-select" {
-		if it, ok := a.list.selected().(twtItem); ok {
-			return a.markRead(it.t, true)
-		}
+		mark = a.markRead(t, true)
 	}
-	return a.gapFill()
+	return tea.Batch(mark, a.gapFill())
+}
+
+// markThreadCursor marks the twt under the thread pane's cursor read, with
+// mark_read = "on-select".
+func (a *App) markThreadCursor() tea.Cmd {
+	if t := a.thread.selectedTwt(); t != nil && a.cfg.UI.MarkRead == "on-select" {
+		return a.markRead(t, true)
+	}
+	return nil
 }
 
 // markRead updates read state in memory and in the store.
 func (a *App) markRead(t *store.Twt, read bool) tea.Cmd {
-	if t.Read == read {
+	if !a.ix.SetRead(t.Hash, read) {
 		return nil
-	}
-	for _, same := range a.ix.ByHash[t.Hash] {
-		same.Read = read
 	}
 	a.sideDirty = true
 	st := a.svc.Store

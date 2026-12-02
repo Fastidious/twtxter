@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -726,6 +727,88 @@ func TestMarkViewRead(t *testing.T) {
 		t.Errorf("A in Mentions should offer to mark mentions, got %+v", h.app.overlays[len(h.app.overlays)-1])
 	}
 }
+
+// TestGroupedMarksRead covers reading in the grouped timeline: selecting a
+// conversation marks the twt its thread opens at, and the row's "N new",
+// the feed's count and moving through the thread follow along.
+func TestGroupedMarksRead(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	// Group without marking anything, then pick a conversation below the
+	// cursor that has unread twts.
+	h.app.cfg.UI.MarkRead = "explicit"
+	h.key("g")
+	if !h.app.grouped {
+		t.Fatal("g should group the timeline")
+	}
+	idx, conv := -1, (*core.Conversation)(nil)
+	for i, it := range h.app.list.items {
+		if c, ok := it.(convItem); ok && i > h.app.list.cursor && c.c.Unread() > 0 {
+			idx, conv = i, c.c
+			break
+		}
+	}
+	if conv == nil {
+		t.Fatal("fixture should have an unread conversation below the first row")
+	}
+	before := conv.Unread()
+	row := func() string { return ansi.Strip(h.app.drawItem(convItem{conv}, 100, false, false)) }
+	if r := row(); !strings.Contains(r, fmt.Sprintf("%d new", before)) {
+		t.Fatalf("row should show %d new:\n%s", before, r)
+	}
+
+	h.app.cfg.UI.MarkRead = "on-select"
+	for i := 0; h.app.list.cursor != idx; i++ {
+		if i > len(h.app.list.items) {
+			t.Fatal("never reached the conversation")
+		}
+		h.key("down")
+	}
+	landed := h.app.thread.selectedTwt()
+	if landed == nil || ix(h).RootOf(landed) != conv.Root {
+		t.Fatalf("thread pane should open in the conversation, at %v", landed)
+	}
+	if !landed.Read {
+		t.Errorf("the twt the thread opened at is still unread")
+	}
+	if got := conv.Unread(); got != before-1 {
+		t.Errorf("conversation unread = %d, want %d", got, before-1)
+	}
+	if r := row(); before > 1 && !strings.Contains(r, fmt.Sprintf("%d new", before-1)) || before == 1 && newCount.MatchString(r) {
+		t.Errorf("row didn't follow the read twt (was %d new):\n%s", before, r)
+	}
+	// The feed's count follows too, as the sidebar and Feeds view show it.
+	if f := ix(h).Feeds[landed.FeedID]; f != nil && landed.Present {
+		fresh, _ := h.svc.Store.Feeds()
+		for _, sf := range fresh {
+			if sf.ID == f.ID && f.Unread != sf.Unread-1 {
+				t.Errorf("feed unread = %d, want %d (store still has the twt unread)", f.Unread, sf.Unread-1)
+			}
+		}
+	}
+
+	// Opening the conversation keeps the cursor on that twt, and moving
+	// through the thread marks what it lands on.
+	h.key("enter")
+	if h.app.focus != paneThread || h.app.thread.selectedTwt() != landed {
+		t.Fatalf("enter should open the thread at the twt it showed")
+	}
+	h.key("down")
+	if tw := h.app.thread.selectedTwt(); tw != nil && tw != landed && !tw.Read {
+		t.Errorf("moving in the thread didn't mark the twt read")
+	}
+	h.key("esc")
+	if h.app.focus != paneList {
+		t.Errorf("esc should return to the list")
+	}
+	if got, want := h.app.listUnread(), core.UnreadCount(ix(h).Timeline()); got != want {
+		t.Errorf("list counts %d unread, the timeline has %d", got, want)
+	}
+}
+
+func ix(h *harness) *core.Index { return h.app.ix }
+
+var newCount = regexp.MustCompile(`\d+ new\b`)
 
 func TestProfileCardWrapsLinksWhole(t *testing.T) {
 	h := newHarness(t, media.ProtoIdenticon)

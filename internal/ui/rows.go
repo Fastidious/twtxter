@@ -155,12 +155,13 @@ func (a *App) convRow(c *core.Conversation, width int, sel bool) string {
 		nick = f.DisplayNick()
 	}
 	ns := st.author(head.FeedURL)
-	if c.Unread == 0 {
+	unread := c.Unread()
+	if unread == 0 {
 		ns = ns.Bold(false)
 	}
 	var right []string
-	if c.Unread > 0 {
-		right = append(right, st.unread.Render(fmt.Sprintf("%d new", c.Unread)))
+	if unread > 0 {
+		right = append(right, st.unread.Render(fmt.Sprintf("%d new", unread)))
 	}
 	right = append(right, st.faint.Render(a.timeLabel(c.Latest.Created)))
 	rs := strings.Join(right, " ")
@@ -172,7 +173,7 @@ func (a *App) convRow(c *core.Conversation, width int, sel bool) string {
 	lines := []string{headerLine(left, rs, cw)}
 
 	textStyle := st.text
-	if c.Unread == 0 {
+	if unread == 0 {
 		textStyle = st.muted
 	}
 	if c.RootTwt == nil {

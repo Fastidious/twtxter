@@ -300,9 +300,7 @@ func (a *App) confirmMarkRead(label string, twts []*store.Twt) tea.Cmd {
 	text := fmt.Sprintf("Mark %d unread %s in %s as read?", n, plural(n, "twt", "twts"), label)
 	a.overlays = append(a.overlays, &confirmOverlay{title: "Mark as read", text: text, yes: "Mark read", yesSel: true, run: func() tea.Cmd {
 		for _, h := range hashes {
-			for _, t := range a.ix.ByHash[h] {
-				t.Read = true
-			}
+			a.ix.SetRead(h, true)
 		}
 		a.cache = map[string]string{}
 		a.sideDirty = true
@@ -402,9 +400,7 @@ func (a *App) navigate(act Action) tea.Cmd {
 		case ActBottom:
 			a.thread.cursor = len(a.thread.rows) - 1
 		}
-		if t := a.thread.selectedTwt(); t != nil && a.cfg.UI.MarkRead == "on-select" {
-			return a.markRead(t, true)
-		}
+		return a.markThreadCursor()
 	default:
 		moved := false
 		switch act {
@@ -565,7 +561,7 @@ func (a *App) nextUnread() tea.Cmd {
 				return a.syncThread()
 			}
 		case convItem:
-			if it.c.Unread > 0 {
+			if it.c.Unread() > 0 {
 				a.list.cursor = i
 				a.focus = paneList
 				return a.syncThread()
@@ -857,6 +853,7 @@ func (a *App) onWheel(m tea.Mouse) tea.Cmd {
 		}
 	case paneThread:
 		a.thread.move(d)
+		return a.markThreadCursor()
 	default:
 		if a.list.move(d) {
 			return a.syncThread()
@@ -889,6 +886,7 @@ func (a *App) onClick(m tea.Mouse) tea.Cmd {
 				return nil
 			}
 			a.thread.cursor = i
+			return a.markThreadCursor()
 		}
 	default:
 		if i, ok := a.list.hit(y); ok {
