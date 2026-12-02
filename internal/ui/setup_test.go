@@ -77,6 +77,8 @@ func press(m *setupModel, key string) bool {
 		msg = tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
 	case "ctrl+n":
 		msg = tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl}
+	default:
+		msg = tea.KeyPressMsg{Code: []rune(key)[0], Text: key}
 	}
 	_, cmd := m.Update(msg)
 	return drive(m, cmd)
@@ -90,9 +92,14 @@ type setupFixture struct {
 }
 
 func newSetupFixture(t *testing.T) *setupFixture {
+	return newSetupFixtureWith(t, nil)
+}
+
+// newSetupFixtureWith sets up with the twtxt client's configuration.
+func newSetupFixtureWith(t *testing.T, other *core.OtherClient) *setupFixture {
 	dir := t.TempDir()
 	paths := config.Paths{ConfigFile: filepath.Join(dir, "config", "config.toml")}
-	m := newSetup(paths, "test", nil)
+	m := newSetup(paths, "test", nil, other)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	return &setupFixture{t: t, m: m, paths: paths, file: filepath.Join(dir, "feed", "twtxt.txt")}
 }
@@ -249,7 +256,7 @@ func TestRecoverMissingFeedFile(t *testing.T) {
 	cfg := config.Default()
 	cfg.Me = config.Me{Nick: "alice", URL: srv.feedURL(), FeedFile: filepath.Join(t.TempDir(), "twtxt.txt")}
 
-	m := newSetup(config.Paths{}, "test", cfg)
+	m := newSetup(config.Paths{}, "test", cfg, nil)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	drive(m, m.Init())
 	if m.step != stepRestore {
@@ -268,7 +275,7 @@ func TestRecoverMissingFeedFile(t *testing.T) {
 	// Nothing published either: a new feed, with the configured identity.
 	srv.status.Store(404)
 	os.Remove(cfg.Me.FeedFile)
-	m = newSetup(config.Paths{}, "test", cfg)
+	m = newSetup(config.Paths{}, "test", cfg, nil)
 	drive(m, m.Init())
 	if m.step != stepProblem {
 		t.Fatalf("step %d", m.step)
@@ -280,7 +287,7 @@ func TestRecoverMissingFeedFile(t *testing.T) {
 
 	// Giving up leaves no file behind.
 	os.Remove(cfg.Me.FeedFile)
-	m = newSetup(config.Paths{}, "test", cfg)
+	m = newSetup(config.Paths{}, "test", cfg, nil)
 	drive(m, m.Init())
 	if !press(m, "esc") || m.result != nil {
 		t.Fatal("esc didn't give up")
@@ -392,5 +399,140 @@ func TestArchiveWaiting(t *testing.T) {
 	running := h.app.hooksRunning
 	if cmd := h.app.onFinishArchive(finishArchiveMsg{ch: core.Change{Action: "archive", Summary: "archived 8 old twts into x.txt"}}); cmd == nil || h.app.hooksRunning != running+1 {
 		t.Errorf("finished archive not published")
+	}
+}
+
+// twtxtClient is the twtxt client's configuration for a feed at feedURL,
+// with its feed file in dir.
+func twtxtClient(t *testing.T, feedURL, dir string) *core.OtherClient {
+	t.Helper()
+	cfg := fmt.Sprintf(`[twtxt]
+nick = buckket
+twtfile = %s
+twturl = %s
+post_tweet_hook = "scp {twtfile} me@host:www/twtxt.txt"
+
+[following]
+bob = https://bob.example/twtxt.txt
+carol = https://carol.example/twtxt.txt
+dave = https://dave.example/twtxt.txt
+`, filepath.Join(dir, "twtxt.txt"), feedURL)
+	return core.ParseTwtxtConfig(filepath.Join(dir, "config"), []byte(cfg))
+}
+
+// With the twtxt client's configuration around, setup takes its URL and
+// publish command, and offers the feeds it follows that the feed lacks.
+func TestSetupFromTwtxtClient(t *testing.T) {
+	srv := newFeedServer(t, 200, "")
+	srv.body.Store(fmt.Sprintf(existingFeed, srv.feedURL())) // follows bob
+	f := newSetupFixtureWith(t, twtxtClient(t, srv.feedURL(), t.TempDir()))
+	if got := f.m.where.fields[0].value(); got != srv.feedURL() {
+		t.Fatalf("URL field %q", got)
+	}
+	if s := f.screen(); !strings.Contains(s, "Found the twtxt client's configuration") || !strings.Contains(s, "bring its 3 follows along") {
+		t.Errorf("step 1: %s", s)
+	}
+	f.m.where.fields[1].input.SetValue(f.file)
+	press(f.m, "ctrl+s")
+	if f.m.step != stepFollows {
+		t.Fatalf("step %d: %s", f.m.step, f.screen())
+	}
+	if s := f.screen(); !strings.Contains(s, "follows 2 feeds your feed doesn't list: carol, dave") || !strings.Contains(s, "become public") {
+		t.Errorf("follows: %s", s)
+	}
+	press(f.m, "enter")
+	if f.m.step != stepYou || f.m.you.fields[0].value() != "alice" || f.m.you.fields[1].value() != `scp "$TWTXTER_FEED_FILE" me@host:www/twtxt.txt` {
+		t.Fatalf("step 2: %q %q", f.m.you.fields[0].value(), f.m.you.fields[1].value())
+	}
+	if s := f.screen(); !strings.Contains(s, "+ the 2 feeds the twtxt client follows") {
+		t.Errorf("step 2: %s", s)
+	}
+	if !press(f.m, "ctrl+s") {
+		t.Fatal(f.m.you.err)
+	}
+	feed := f.feedFile()
+	for _, want := range []string{"# follow = bob https://bob.example/twtxt.txt", "# follow = carol https://carol.example/twtxt.txt", "# follow = dave https://dave.example/twtxt.txt", "2026-01-02T00:00:00Z\tworld"} {
+		if !strings.Contains(feed, want) {
+			t.Errorf("feed lacks %q:\n%s", want, feed)
+		}
+	}
+	if len(f.m.notes) != 1 || !strings.Contains(f.m.notes[0], "followed the 2 feeds the twtxt client follows") {
+		t.Errorf("notes: %q", f.m.notes)
+	}
+	if f.m.result.Publish.Hook != `scp "$TWTXTER_FEED_FILE" me@host:www/twtxt.txt` {
+		t.Errorf("hook %q", f.m.result.Publish.Hook)
+	}
+}
+
+// When the published feed can't be fetched, the twtxt client's feed file
+// can be copied instead; declining its follows leaves the copy as it was.
+func TestSetupCopiesTwtxtFeed(t *testing.T) {
+	srv := newFeedServer(t, 503, "")
+	dir := t.TempDir()
+	const local = "2025-06-01T00:00:00Z\tfrom twtxt\n"
+	os.WriteFile(filepath.Join(dir, "twtxt.txt"), []byte(local), 0o644)
+	f := newSetupFixtureWith(t, twtxtClient(t, srv.feedURL(), dir))
+	f.where(srv.feedURL())
+	if s := f.screen(); f.m.step != stepProblem || !strings.Contains(s, "twtxt.txt: 1 twt, 0 follows. twtxter can start from a copy of it instead") || !strings.Contains(s, "c copy it · enter try again") {
+		t.Fatalf("problem: %s", s)
+	}
+	press(f.m, "c")
+	if f.m.step != stepFollows || len(f.m.offer) != 3 {
+		t.Fatalf("step %d, offer %d", f.m.step, len(f.m.offer))
+	}
+	press(f.m, "n")
+	if s := f.screen(); !strings.Contains(s, "✓ Copied") || f.m.you.fields[0].value() != "buckket" || !strings.Contains(s, "From the twtxt client's configuration") {
+		t.Errorf("step 2 (nick %q): %s", f.m.you.fields[0].value(), s)
+	}
+	if !press(f.m, "ctrl+s") {
+		t.Fatal(f.m.you.err)
+	}
+	if got := f.feedFile(); got != local {
+		t.Errorf("feed %q", got)
+	}
+	if len(f.m.notes) != 1 || !strings.HasPrefix(f.m.notes[0], "Copied your feed from") {
+		t.Errorf("notes: %q", f.m.notes)
+	}
+}
+
+// The palette's "Import follows…" reads a list, and follows what's new in
+// one change after asking.
+func TestImportFollows(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	p := filepath.Join(home, ".config", "twtxt", "config")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, []byte("[following]\nnew1 = https://new1.example/twtxt.txt\nnew2 = https://new2.example/twtxt.txt\n"), 0o644)
+
+	h.app.importFollows()
+	pr, ok := h.app.overlays[len(h.app.overlays)-1].(*promptOverlay)
+	if !ok || pr.input.Value() != "~/.config/twtxt/config" {
+		t.Fatalf("prompt: %+v", h.app.overlays)
+	}
+	h.app.overlays = nil
+	for _, msg := range runCmd(pr.done(pr.input.Value())) {
+		h.app.Update(msg)
+	}
+	c, ok := h.app.overlays[len(h.app.overlays)-1].(*confirmOverlay)
+	if !ok || c.title != "Follow 2 feeds?" || !strings.Contains(c.text, "new1, new2") {
+		t.Fatalf("confirm: %+v", h.app.overlays)
+	}
+	msgs := runCmd(c.run())
+	if cm, ok := msgs[0].(changeMsg); !ok || cm.err != nil || cm.ch.Summary != "followed 2 feeds" {
+		t.Fatalf("change: %+v", msgs)
+	}
+	if b, _ := os.ReadFile(h.app.cfg.Me.FeedFile); !strings.Contains(string(b), "# follow = new2 https://new2.example/twtxt.txt") {
+		t.Errorf("feed:\n%s", b)
+	}
+
+	n := len(h.app.toasts)
+	for _, msg := range runCmd(pr.done(p)) {
+		h.app.Update(msg)
+	}
+	if len(h.app.toasts) != n+1 || !strings.Contains(h.app.toasts[n].text, "You follow all 2 feeds") {
+		t.Errorf("toasts: %+v", h.app.toasts[n:])
 	}
 }

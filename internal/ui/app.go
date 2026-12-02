@@ -366,6 +366,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case finishArchiveMsg:
 		cmds = append(cmds, a.onFinishArchive(msg))
 
+	case importedMsg:
+		cmds = append(cmds, a.onImported(msg))
+
 	case peekMsg:
 		cmds = append(cmds, a.reload())
 

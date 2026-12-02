@@ -161,6 +161,7 @@ func (a *App) paletteEntries() []paletteEntry {
 	const feeds = "Feeds"
 	add(feeds, ActRefresh, "Refresh all feeds")
 	add(feeds, ActFollowURL, "Follow a feed by URL…")
+	add(feeds, ActImport, "Import follows…")
 	archive := f
 	if a.view.kind == vFeed {
 		archive = a.ix.Feeds[a.view.feedID]

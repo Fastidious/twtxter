@@ -30,6 +30,11 @@ import (
 // whatever is there. The second step shows what was found and asks for
 // your nick (taken from the feed) and publish command.
 //
+// When the original twtxt client's configuration is around, its URL, nick
+// and publish command fill in the forms, its follows are offered before
+// the second step, and when the published feed can't be fetched, its
+// local feed file can be copied instead.
+//
 // Restoring is the same search for a configuration whose feed file is
 // missing, ending in a confirmation instead of the second step.
 
@@ -41,6 +46,7 @@ const (
 	stepProblem                   // no usable feed found
 	stepYou                       // nick and publish command
 	stepRestore                   // restoring a missing feed file: confirm
+	stepFollows                   // follow the feeds the twtxt client follows?
 )
 
 // feedSource is where the feed being set up comes from.
@@ -50,6 +56,7 @@ const (
 	srcPublished feedSource = iota // fetched from the public URL
 	srcLocal                       // the local file already exists
 	srcNew                         // a new, empty feed
+	srcCopied                      // copied from the twtxt client's feed file
 )
 
 const setupWidth = 74
@@ -66,6 +73,11 @@ type checkedMsg struct {
 
 	archives []core.Archive // the published feed's archives ("# prev")
 	archErr  error          // why the chain of archives stopped early
+
+	// copy is the twtxt client's feed file, read when the published feed
+	// wasn't found.
+	copy     *twtxt.Feed
+	copyBody []byte
 }
 
 type setupTickMsg struct{}
@@ -84,18 +96,26 @@ type setupModel struct {
 	where *form // step 1
 	you   *form // step 2
 
-	url, file    string // as entered in step 1 (file absolute)
-	src          feedSource
-	feed         *twtxt.Feed    // the feed found; nil for a new one
-	body         []byte         // the published feed as fetched (srcPublished)
-	archives     []core.Archive // its archives, to store next to it
-	archErr      error          // why its chain of archives stopped early
-	nickFromFeed bool           // step 2's nick came from the feed's "# nick"
-	pub          core.Published // the last fetch, for the problem screen
-	gen          int            // tells the current check from cancelled ones
-	cancel       context.CancelFunc
-	frame        int // spinner frame
-	ticking      bool
+	url, file string // as entered in step 1 (file absolute)
+	src       feedSource
+	feed      *twtxt.Feed    // the feed found; nil for a new one
+	body      []byte         // the feed as fetched or copied (srcPublished, srcCopied)
+	archives  []core.Archive // its archives, to store next to it
+	archErr   error          // why its chain of archives stopped early
+	nickFrom  string         // where step 2's nick came from: "feed", "twtxt" or ""
+	hookFrom  bool           // step 2's publish command came from twtxt's post_tweet_hook
+	pub       core.Published // the last fetch, for the problem screen
+	gen       int            // tells the current check from cancelled ones
+	cancel    context.CancelFunc
+	frame     int // spinner frame
+	ticking   bool
+
+	// other is the twtxt client's configuration, when there is one.
+	other    *core.OtherClient
+	copyFeed *twtxt.Feed    // its feed file, offered when the published feed isn't found
+	copyBody []byte         // the same, as read
+	offer    []twtxt.Follow // the feeds it follows that the feed found doesn't
+	takeThem bool           // the user chose to follow them
 
 	result *config.Config
 	notes  []string
@@ -106,7 +126,7 @@ type setupModel struct {
 // feed file when it's imported or new. It returns a nil config if the user
 // cancelled.
 func RunSetup(paths config.Paths, version string) (*config.Config, []string, error) {
-	m := newSetup(paths, version, nil)
+	m := newSetup(paths, version, nil, core.FindOtherClient())
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		return nil, nil, err
 	}
@@ -118,7 +138,7 @@ func RunSetup(paths config.Paths, version string) (*config.Config, []string, err
 // or starts a new feed when nothing is published there. ok is false if the
 // user gave up.
 func RunRecover(cfg *config.Config, version string) (notes []string, ok bool, err error) {
-	m := newSetup(config.Paths{ConfigFile: cfg.Path}, version, cfg)
+	m := newSetup(config.Paths{ConfigFile: cfg.Path}, version, cfg, nil)
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		return nil, false, err
 	}
@@ -126,8 +146,8 @@ func RunRecover(cfg *config.Config, version string) (notes []string, ok bool, er
 	return m.notes, m.result != nil, m.err
 }
 
-func newSetup(paths config.Paths, version string, restore *config.Config) *setupModel {
-	m := &setupModel{paths: paths, version: version, restore: restore, dark: true}
+func newSetup(paths config.Paths, version string, restore *config.Config, other *core.OtherClient) *setupModel {
+	m := &setupModel{paths: paths, version: version, restore: restore, other: other, dark: true}
 	if restore != nil {
 		m.url, m.file = restore.Me.URL, restore.Me.FeedFile
 	}
@@ -170,7 +190,12 @@ func (m *setupModel) buildWhere() *form {
 	defFile := filepath.Join(home, "twtxt", "twtxt.txt")
 	fm := &form{st: m.st, title: "Welcome to twtxter", width: setupWidth}
 	fm.intro = "twtxt is a decentralised microblog made of plain text files. Let's set up yours. You can change all of this later in " + shortPath(m.paths.ConfigFile) + "."
-	fm.addInput("Your feed's public URL", "Where people fetch your twtxt.txt, e.g. https://example.com/twtxt.txt. If you already publish a feed there, twtxter imports it. It's also the base for your twt hashes, so pick the one you'll keep.", "https://example.com/twtxt.txt", "")
+	u := ""
+	if m.other != nil {
+		fm.intro += "\n\n" + m.otherIntro()
+		u = m.other.URL
+	}
+	fm.addInput("Your feed's public URL", "Where people fetch your twtxt.txt, e.g. https://example.com/twtxt.txt. If you already publish a feed there, twtxter imports it. It's also the base for your twt hashes, so pick the one you'll keep.", "https://example.com/twtxt.txt", u)
 	fm.addInput("Local feed file", "twtxter edits this file and publishes from it. Keep it in a folder of its own (like the default). If it already exists, twtxter uses it as is.", defFile, shortPath(defFile))
 	fm.footer = "↑↓ or ⇥/⇧⇥ move between fields · enter continue · esc cancel"
 	fm.submit = m.submitWhere
@@ -181,11 +206,18 @@ func (m *setupModel) buildYou(nick, hook string) *form {
 	fm := &form{st: m.st, title: "Your feed", width: setupWidth}
 	fm.intro = m.foundText()
 	nickHint := "How you'd like to be called."
-	if m.nickFromFeed {
+	switch m.nickFrom {
+	case "feed":
 		nickHint = "From your feed's # nick. How you'd like to be called."
+	case "twtxt":
+		nickHint = "From the twtxt client's configuration. How you'd like to be called."
 	}
 	fm.addInput("Your nick", nickHint, "nick", nick)
-	fm.addInput("Publish command (optional)", "Runs after every change to upload your feed, e.g. rsync -az \"$TWTXTER_FEED_FILE\" me@host:/var/www/twtxt.txt  —  or a git commit && push.", "rsync -az \"$TWTXTER_FEED_FILE\" me@host:/var/www/twtxt.txt", hook)
+	hookHint := "Runs after every change to upload your feed, e.g. rsync -az \"$TWTXTER_FEED_FILE\" me@host:/var/www/twtxt.txt  —  or a git commit && push."
+	if m.hookFrom {
+		hookHint = "From twtxt's post_tweet_hook, with \"$TWTXTER_FEED_FILE\" for {twtfile}. Runs after every change to upload your feed."
+	}
+	fm.addInput("Publish command (optional)", hookHint, "rsync -az \"$TWTXTER_FEED_FILE\" me@host:/var/www/twtxt.txt", hook)
 	fm.footer = "↑↓ or ⇥/⇧⇥ move between fields · enter save · esc back"
 	fm.submit = m.submitYou
 	return fm
@@ -215,13 +247,17 @@ func (m *setupModel) startCheck() tea.Cmd {
 	m.stopCheck()
 	m.gen++
 	gen, u, file := m.gen, m.url, m.file
+	other := ""
+	if m.other != nil {
+		other = m.other.FeedFile
+	}
 	ua := twtxt.AnonymousUserAgent(m.version)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	m.cancel = cancel
 	m.step = stepChecking
 	return tea.Batch(func() tea.Msg {
 		defer cancel()
-		return checkFeed(ctx, gen, u, file, ua)
+		return checkFeed(ctx, gen, u, file, other, ua)
 	}, m.tick())
 }
 
@@ -241,8 +277,9 @@ func (m *setupModel) tick() tea.Cmd {
 }
 
 // checkFeed looks for the feed: the local file when it exists, else the
-// one published at u, with its archives.
-func checkFeed(ctx context.Context, gen int, u, file, ua string) checkedMsg {
+// one published at u, with its archives. When nothing is found there, it
+// reads other, the twtxt client's feed file, to offer a copy.
+func checkFeed(ctx context.Context, gen int, u, file, other, ua string) checkedMsg {
 	msg := checkedMsg{gen: gen}
 	b, err := os.ReadFile(file)
 	switch {
@@ -257,6 +294,14 @@ func checkFeed(ctx context.Context, gen int, u, file, ua string) checkedMsg {
 	msg.pub = core.FetchPublished(ctx, f, u, ua)
 	if msg.pub.State == core.Found {
 		msg.archives, msg.archErr = core.FetchArchives(ctx, f, u, msg.pub.Feed, ua, maxArchives)
+		return msg
+	}
+	if other != "" && other != file {
+		if b, err := os.ReadFile(other); err == nil {
+			if feed := twtxt.ParseBytes(b); len(feed.Twts) > 0 || len(feed.Meta.Fields) > 0 {
+				msg.copy, msg.copyBody = feed, b
+			}
+		}
 	}
 	return msg
 }
@@ -282,7 +327,7 @@ func (m *setupModel) onChecked(msg checkedMsg) tea.Cmd {
 			m.result = m.restore
 			return tea.Quit
 		}
-		m.toYou()
+		m.found()
 		return nil
 	case msg.pub.State == core.Found:
 		m.src, m.feed, m.body = srcPublished, msg.pub.Feed, msg.pub.Body
@@ -291,11 +336,40 @@ func (m *setupModel) onChecked(msg checkedMsg) tea.Cmd {
 			m.step = stepRestore
 			return nil
 		}
-		m.toYou()
+		m.found()
 		return nil
 	}
 	m.pub = msg.pub
+	m.copyFeed, m.copyBody = msg.copy, msg.copyBody
 	m.step = stepProblem
+	return nil
+}
+
+// found goes on from the feed found: to the twtxt client's follows that
+// it lacks, if any, then to step 2.
+func (m *setupModel) found() {
+	m.offer, m.takeThem = nil, false
+	if m.other != nil && len(m.other.Follows) > 0 {
+		have := twtxt.LoadFeedFile(nil)
+		if m.feed != nil {
+			for _, f := range m.feed.Meta.Follows() {
+				have.AddFollow(f.Nick, f.URL)
+			}
+		}
+		m.offer = core.AddFollows(have, m.other.Follows, m.url)
+	}
+	if len(m.offer) > 0 {
+		m.step = stepFollows
+		return
+	}
+	m.toYou()
+}
+
+// startCopy goes on with a copy of the twtxt client's feed file.
+func (m *setupModel) startCopy() tea.Cmd {
+	m.src, m.feed, m.body = srcCopied, m.copyFeed, m.copyBody
+	m.archives, m.archErr = nil, nil
+	m.found()
 	return nil
 }
 
@@ -306,7 +380,7 @@ func (m *setupModel) startNew() tea.Cmd {
 	if m.restore != nil {
 		return m.finishRestore()
 	}
-	m.toYou()
+	m.found()
 	return nil
 }
 
@@ -315,13 +389,22 @@ func (m *setupModel) toYou() {
 	nick, hook := os.Getenv("USER"), ""
 	if m.you != nil {
 		nick, hook = m.you.fields[0].value(), m.you.fields[1].value()
-	}
-	m.nickFromFeed = false
-	if m.feed != nil {
-		if n := m.feed.Meta.Nick(); n != "" && !strings.ContainsAny(n, " \t") {
-			nick, m.nickFromFeed = n, true
+	} else if m.other != nil {
+		hook = m.other.Hook
+		if n := m.other.Nick; n != "" && !strings.ContainsAny(n, " \t") {
+			nick = n
 		}
 	}
+	m.nickFrom = ""
+	if m.other != nil && nick == m.other.Nick {
+		m.nickFrom = "twtxt"
+	}
+	if m.feed != nil {
+		if n := m.feed.Meta.Nick(); n != "" && !strings.ContainsAny(n, " \t") {
+			nick, m.nickFrom = n, "feed"
+		}
+	}
+	m.hookFrom = m.other != nil && hook != "" && hook == m.other.Hook
 	m.you = m.buildYou(nick, hook)
 	m.you.start()
 	m.step = stepYou
@@ -342,23 +425,42 @@ func (m *setupModel) submitYou(v []string) (tea.Cmd, string) {
 	if nick == "" || strings.ContainsAny(nick, " \t") {
 		return nil, "Please choose a nick without spaces"
 	}
+	var follows []twtxt.Follow
+	if m.takeThem {
+		follows = m.offer
+	}
 	var note string
+	followed := 0
 	switch m.src {
-	case srcPublished:
+	case srcPublished, srcCopied:
 		if err := writeArchives(m.file, m.archives); err != nil {
 			return nil, err.Error()
 		}
-		if err := createFile(m.file, m.body); err != nil {
+		var b []byte
+		b, followed = core.WithFollows(m.body, follows, m.url)
+		if err := createFile(m.file, b); err != nil {
 			return nil, createError(m.file, err)
 		}
 		note = "Imported your published feed: " + counts(m.feed) + archiveSummary(m.archives)
+		if m.src == srcCopied {
+			note = "Copied your feed from " + shortPath(m.other.FeedFile) + ": " + counts(m.feed)
+		}
 	case srcLocal:
+		var err error
+		if followed, err = core.AddFollowsToFile(m.file, follows, m.url); err != nil {
+			return nil, err.Error()
+		}
 		note = "Using your feed at " + shortPath(m.file) + ": " + counts(m.feed)
 	default:
-		if err := createFile(m.file, newFeed(nick, m.url)); err != nil {
+		var b []byte
+		b, followed = core.WithFollows(newFeed(nick, m.url), follows, m.url)
+		if err := createFile(m.file, b); err != nil {
 			return nil, createError(m.file, err)
 		}
 		note = "Created " + shortPath(m.file)
+	}
+	if followed > 0 {
+		note += fmt.Sprintf(", and followed the %d %s the twtxt client follows (they go online the next time you publish your feed)", followed, plural(followed, "feed", "feeds"))
 	}
 	if err := config.WriteNew(m.paths.ConfigFile, config.Me{Nick: nick, URL: m.url, FeedFile: shortPath(m.file)}, hook); err != nil {
 		return nil, err.Error()
@@ -492,13 +594,44 @@ func (m *setupModel) foundText() string {
 		}
 	case srcLocal:
 		s = fmt.Sprintf("✓ Using %s: %s. twtxter edits it and publishes from it.", file, counts(m.feed))
+	case srcCopied:
+		s = fmt.Sprintf("✓ Copied %s: %s. twtxter keeps the copy in %s and publishes from it, and twtxt goes on using %s.", shortPath(m.other.FeedFile), counts(m.feed), file, shortPath(m.other.FeedFile))
 	default:
 		s = fmt.Sprintf("Starting a new feed in %s.", file)
+	}
+	if m.takeThem {
+		s += fmt.Sprintf("\n\n+ the %d %s the twtxt client follows.", len(m.offer), plural(len(m.offer), "feed", "feeds"))
 	}
 	if note := m.urlNote(); note != "" {
 		s += "\n\n" + note
 	}
 	return s
+}
+
+// otherIntro is what step 1 says about the twtxt client's configuration.
+func (m *setupModel) otherIntro() string {
+	c := m.other
+	s := "Found the twtxt client's configuration in " + shortPath(c.Config) + "."
+	if c.URL != "" {
+		s += " Your feed's URL below comes from it."
+	}
+	if n := len(c.Follows); n > 0 {
+		s += fmt.Sprintf(" You can bring its %d %s along in a moment.", n, plural(n, "follow", "follows"))
+	}
+	if c.FeedFile != "" {
+		s += " twtxter keeps its own copy of your feed, in a folder of its own, and leaves " + shortPath(c.FeedFile) + " to twtxt."
+	}
+	return s
+}
+
+// followsText asks about the feeds the twtxt client follows.
+func (m *setupModel) followsText() string {
+	n := len(m.offer)
+	what := "your feed doesn't list"
+	if m.feed == nil {
+		what = "you could follow here too"
+	}
+	return fmt.Sprintf("The twtxt client follows %d %s %s: %s.\n\nFollow %s in twtxter too? twtxter keeps follows in your feed (# follow lines), so they become public when you publish it.", n, plural(n, "feed", "feeds"), what, nickList(m.offer), plural(n, "it", "them"))
 }
 
 // urlNote points out a feed whose "# url" isn't the URL entered: twt
@@ -552,6 +685,16 @@ func (m *setupModel) problemText() (text, keys string) {
 		text = fmt.Sprintf("%s is missing, and twtxter couldn't fetch your published feed from %s: %s.\n\nA new feed would replace the published one the first time you publish.", file, m.url, why)
 	}
 	return text, "enter try again · ctrl+n start a new feed anyway · " + back
+}
+
+// copyText offers the twtxt client's feed file, when the published feed
+// isn't found.
+func (m *setupModel) copyText() (text, key string) {
+	if m.copyFeed == nil || m.restore != nil {
+		return "", ""
+	}
+	f := shortPath(m.other.FeedFile)
+	return fmt.Sprintf("The twtxt client keeps your feed in %s: %s. twtxter can start from a copy of it instead.", f, counts(m.copyFeed)), "c copy it"
 }
 
 func (m *setupModel) Init() tea.Cmd {
@@ -622,6 +765,21 @@ func (m *setupModel) key(k tea.KeyPressMsg) tea.Cmd {
 			return m.startCheck()
 		case "ctrl+n":
 			return m.startNew()
+		case "c":
+			if _, key := m.copyText(); key != "" {
+				return m.startCopy()
+			}
+		case "esc":
+			return m.back()
+		}
+	case stepFollows:
+		switch k.String() {
+		case "enter", "y":
+			m.takeThem = true
+			m.toYou()
+		case "n":
+			m.takeThem = false
+			m.toYou()
 		case "esc":
 			return m.back()
 		}
@@ -666,7 +824,13 @@ func (m *setupModel) render() string {
 		return modalWith(st, m.title(), body+"\n", keys, setupWidth)
 	case stepProblem:
 		text, keys := m.problemText()
+		if more, key := m.copyText(); more != "" {
+			text += "\n\n" + more
+			keys = key + " · " + keys
+		}
 		return modalWith(st, m.title(), para(text), keys, setupWidth)
+	case stepFollows:
+		return modalWith(st, m.title(), para(m.followsText()), "enter follow them · n not now · esc back", setupWidth)
 	case stepRestore:
 		text := fmt.Sprintf("%s is missing.\n\n✓ Found your published feed at %s: %s%s.\n\nSave it as %s?", shortPath(m.file), hostOf(m.url), counts(m.feed), archiveSummary(m.archives), shortPath(m.file))
 		if note := m.archiveNote(); note != "" {

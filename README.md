@@ -70,6 +70,21 @@ or Gopher), twtxter imports it so your twts and follows carry over, along with
 its archives (its `# prev` chain), and takes your nick from it. Then it asks for
 your nick and an optional publish command.
 
+Coming from the original [twtxt](https://twtxt.readthedocs.io) client? The first
+run reads its configuration (`~/.config/twtxt/config`, or
+`~/Library/Application Support/twtxt/config` on macOS). Your URL, nick and
+`post_tweet_hook` fill in the forms, with `"$TWTXTER_FEED_FILE"` standing in for
+`{twtfile}`, and it offers to follow the feeds in its `[following]` section.
+twtxter keeps follows in your feed as `# follow` lines, so they become public
+once you publish. Your feed gets a folder of its own (`~/twtxt/twtxt.txt`),
+leaving `~/twtxt.txt` to twtxt. If your published feed can't be fetched,
+twtxter offers to start from a copy of `~/twtxt.txt` instead.
+
+Later, the palette's "Import follows…" reads the feeds listed in a file or at a
+URL: the twtxt client's configuration, another feed's `# follow` lines, or one
+`nick url` per line (txtnish's `following` file, or twet's `following:` map).
+It shows the ones you don't follow yet and follows them in one publish.
+
 A new, empty feed is offered straight away only when the server says nothing is
 published at the URL. When the URL can't be read (offline, a timeout, an error
 page), twtxter tries again on `enter` and starts a new feed only on `ctrl+n`,

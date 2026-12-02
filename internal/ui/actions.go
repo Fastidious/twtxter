@@ -204,6 +204,8 @@ func (a *App) do(act Action) tea.Cmd {
 			}
 			return a.askNickAndFollow(&store.Feed{URL: u, Kind: store.KindPeek})
 		})
+	case ActImport:
+		return a.importFollows()
 	case ActMetadata:
 		return a.openMetaEditor()
 	case ActPublishCfg:

@@ -65,6 +65,7 @@ const (
 	ActLoadArchive Action = "load_archive"
 	ActPublishCfg  Action = "publishing_settings"
 	ActBackground  Action = "background"
+	ActImport      Action = "import_follows"
 )
 
 type binding struct {
@@ -124,6 +125,7 @@ var defaultBindings = []binding{
 	{ActPalette, []string{"ctrl+p", ":"}, "command palette", "App"},
 	{ActRefresh, []string{"ctrl+r", "f5"}, "refresh feeds", "App"},
 	{ActFollowURL, []string{"F"}, "follow a feed URL", "App"},
+	{ActImport, nil, "import follows from another client or a list", "App"},
 	{ActMetadata, []string{"M"}, "edit your feed's metadata", "App"},
 	{ActRetryHook, []string{"P"}, "retry publishing", "App"},
 	{ActCycleTheme, []string{"T"}, "next theme", "App"},
