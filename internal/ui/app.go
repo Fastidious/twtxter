@@ -4,6 +4,8 @@ package ui
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"git.mills.io/fastidious/twtxter/internal/background"
 	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
 	"git.mills.io/fastidious/twtxter/internal/media"
@@ -108,6 +111,16 @@ type App struct {
 	draft       string // unsent composer text
 	inactiveSel bool   // rendering the list's selection while another pane has focus
 	warnings    []string
+
+	// Hiding in the background (see background.go).
+	hide       func(background.Terminal) error // nil: unsupported
+	hidden     bool                            // quit to keep syncing in the background
+	awayNote   string                          // what arrived while hidden, for a toast
+	bgMark     int64                           // the highest twt ID when the background twtxter started
+	bgPrinted  map[int64]bool
+	bgNew      int
+	bgMentions int
+	out        io.Writer // the terminal, for printing in the background
 }
 
 // Options configure a new App.
@@ -119,6 +132,9 @@ type Options struct {
 	Version  string
 	Commit   string // git commit of the build, "" when unknown
 	Warnings []string
+	// Hide starts a twtxter in the background for the terminal (see
+	// package background); nil where that isn't supported.
+	Hide func(background.Terminal) error
 }
 
 // VersionLabel is how twtxter shows its version: "0.1.0 (abc1234)".
@@ -158,6 +174,9 @@ func New(o Options) *App {
 		peeked:        map[string]bool{},
 		rects:         map[pane]rect{},
 		warnings:      warnings,
+		hide:          o.Hide,
+		bgPrinted:     map[int64]bool{},
+		out:           os.Stdout,
 	}
 	a.media = media.NewManager(o.Caps, o.Paths.CacheDir+"/media", o.Config.Images.MaxBytes, o.Service.AnonymousUA())
 	a.media.Fetcher = o.Service.Fetcher // images on Gemini and Gopher
@@ -215,9 +234,13 @@ type (
 
 // Init starts loading, syncing and the clock.
 func (a *App) Init() tea.Cmd {
+	a.restoreHidden()
 	cmds := []tea.Cmd{tea.RequestBackgroundColor, a.reload(), a.startSync(false), a.tick(), a.waitMedia()}
 	for _, w := range a.warnings {
 		cmds = append(cmds, a.toast(toastWarn, w))
+	}
+	if a.awayNote != "" {
+		cmds = append(cmds, a.toast(toastInfo, a.awayNote))
 	}
 	return tea.Batch(cmds...)
 }
@@ -586,9 +609,20 @@ func (a *App) applyIndex(ix *core.Index) tea.Cmd {
 	}
 
 	// Mentions arriving after startup produce notifications.
-	mentions := ix.Mentions()
+	if fresh := a.freshMentions(ix); len(fresh) > 0 {
+		cmds = append(cmds, a.notifyMentions(fresh))
+	}
+	if a.view.kind == vDiscover && !a.discoverPeek {
+		cmds = append(cmds, a.peekSuggestions())
+	}
+	return tea.Batch(cmds...)
+}
+
+// freshMentions returns the unread mentions in ix that weren't in the
+// last index, newest first; none the first time.
+func (a *App) freshMentions(ix *core.Index) []*store.Twt {
 	var fresh []*store.Twt
-	for _, t := range mentions {
+	for _, t := range ix.Mentions() {
 		if !a.knownMentions[t.ID] {
 			a.knownMentions[t.ID] = true
 			if !a.firstIndex && !t.Read {
@@ -597,13 +631,7 @@ func (a *App) applyIndex(ix *core.Index) tea.Cmd {
 		}
 	}
 	a.firstIndex = false
-	if len(fresh) > 0 {
-		cmds = append(cmds, a.notifyMentions(fresh))
-	}
-	if a.view.kind == vDiscover && !a.discoverPeek {
-		cmds = append(cmds, a.peekSuggestions())
-	}
-	return tea.Batch(cmds...)
+	return fresh
 }
 
 // gapFill peeks at likely authors of a missing conversation start.
@@ -641,16 +669,18 @@ func (a *App) peekSuggestions() tea.Cmd {
 	}
 }
 
-func (a *App) notifyMentions(ts []*store.Twt) tea.Cmd {
-	t := ts[0]
-	nick := t.Nick
-	if f := a.ix.Feed(t); f != nil {
-		nick = f.DisplayNick()
-	}
-	msg := fmt.Sprintf("@%s mentioned you", nick)
+// mentionSummary says who mentioned you, for notifications; ts are the new
+// mentions, newest first.
+func (a *App) mentionSummary(ts []*store.Twt) string {
+	nick := a.authorNick(ts[0])
 	if len(ts) > 1 {
-		msg = fmt.Sprintf("%d new mentions (latest from @%s)", len(ts), nick)
+		return fmt.Sprintf("%d new mentions (latest from @%s)", len(ts), nick)
 	}
+	return fmt.Sprintf("@%s mentioned you", nick)
+}
+
+func (a *App) notifyMentions(ts []*store.Twt) tea.Cmd {
+	msg := a.mentionSummary(ts)
 	var cmds []tea.Cmd
 	if a.cfg.Notify.Toast {
 		cmds = append(cmds, a.toast(toastMention, msg))

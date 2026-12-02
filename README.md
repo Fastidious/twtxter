@@ -151,6 +151,7 @@ appearance), filtered as you type.
 | | | `N` | rename a feed you follow | | |
 | | | `u` `x` | toggle read, raw text | `F` `M` `P` | follow URL, edit metadata, retry publish |
 | | | | | `A` `T` `B` `L` | mark this view as read, next theme, hide bots, load archive |
+| | | | | `ctrl+z` | hide, keep syncing in the background |
 
 In the composer, `⏎` inserts a line break (stored as U+2028), `ctrl+s` sends,
 `ctrl+e` opens `$EDITOR`, `@` autocompletes the feeds you follow, and `esc`
@@ -164,6 +165,24 @@ Rebind anything in the config: the action names are those listed in
 reply = ["r", "ctrl+r"]   # keys claimed here are removed from other actions
 refresh = ["f5"]
 ```
+
+## In the background
+
+`ctrl+z` hides twtxter without stopping it: the interface closes and your
+shell has the terminal back, while a twtxter in the background keeps syncing
+your feeds and prints a line for each new twt and mention as it arrives
+(mentions also raise the usual notification). A burst shows five lines and
+how many more there were.
+
+```
+[twtxter] 14:03 lyse: Shipped the new tt2 release with…
+[twtxter] 14:05 prologic mentioned you: @me nice avatars…
+```
+
+Run `twtxter` to open it again: that stops the one in the background, and a
+toast says what arrived meanwhile. It also stops when the terminal closes.
+Hiding needs a shell to go back to, so it isn't offered when twtxter is a
+terminal window's or tmux pane's only command.
 
 ## Configuration
 

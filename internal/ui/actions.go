@@ -42,6 +42,8 @@ func (a *App) do(act Action) tea.Cmd {
 	case ActQuit:
 		_ = a.svc.Store.Set("session_end", time.Now().Format(time.RFC3339))
 		return tea.Quit
+	case ActBackground:
+		return a.hideInBackground()
 	case ActUp, ActDown, ActPageUp, ActPageDown, ActTop, ActBottom:
 		return a.navigate(act)
 	case ActNextPane:

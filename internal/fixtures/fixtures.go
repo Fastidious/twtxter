@@ -234,6 +234,15 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+// AddTwt appends a twt to the feed of a fixture feed id, as if its author
+// had just posted it.
+func (s *Server) AddTwt(who string, at time.Time, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := s.url(who)
+	s.files[key] = append(s.files[key], twtxt.FormatTwtLine(at.UTC().Truncate(time.Second), text)+"\n"...)
+}
+
 // UserAgent returns the last User-Agent that requested path.
 func (s *Server) UserAgent(path string) string {
 	s.mu.Lock()

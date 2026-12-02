@@ -2,20 +2,24 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"git.mills.io/fastidious/twtxter/internal/background"
 	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
 	"git.mills.io/fastidious/twtxter/internal/media"
@@ -121,6 +125,12 @@ func run() error {
 	}
 
 	cfg, warnings, err := config.Load(paths.ConfigFile)
+	if t, ok := background.FromEnv(); ok {
+		if err != nil || !cfg.Configured() {
+			return err
+		}
+		return runBackground(cfg, paths, t)
+	}
 	var notes []string
 	switch {
 	case errors.Is(err, config.ErrNotExist) || err == nil && !cfg.Configured():
@@ -134,6 +144,11 @@ func run() error {
 		}
 	case err != nil:
 		return err
+	}
+
+	// Opening twtxter stops the one syncing in the background (ctrl+z).
+	if err := background.Stop(paths.DataDir, 10*time.Second); err != nil && !errors.Is(err, background.ErrNotRunning) {
+		warnings = append(warnings, err.Error())
 	}
 
 	st, err := store.Open(filepath.Join(paths.DataDir, "twtxter.db"))
@@ -154,9 +169,82 @@ func run() error {
 		Version:  version,
 		Commit:   commit(),
 		Warnings: append(warnings, notes...),
+		Hide: func(t background.Terminal) error {
+			return hide(paths, *debug, t)
+		},
 	})
 	p := tea.NewProgram(app)
 	_, err = p.Run()
 	_ = st.Set("session_end", time.Now().Format(time.RFC3339))
+	if err == nil && app.Hidden() {
+		fmt.Println("twtxter keeps syncing in the background: run twtxter to open it.")
+	}
 	return err
+}
+
+// hide starts the twtxter that keeps syncing in this terminal once the
+// interface quits (ctrl+z): this executable again, detached, replacing
+// any other.
+func hide(paths config.Paths, debug bool, t background.Terminal) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cfgPath, err := filepath.Abs(paths.ConfigFile)
+	if err != nil {
+		return err
+	}
+	if err := background.Stop(paths.DataDir, 10*time.Second); err != nil && !errors.Is(err, background.ErrNotRunning) {
+		return err
+	}
+	args := []string{"-config", cfgPath}
+	if debug {
+		args = append(args, "-debug")
+	}
+	// Its panics, if any, land in background.log.
+	logPath := filepath.Join(paths.DataDir, "background.log")
+	errLog, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err == nil {
+		defer errLog.Close()
+	}
+	if err := background.Start(exe, args, t, os.Stdout, errLog); err != nil {
+		return err
+	}
+	if !background.WaitStarted(paths.DataDir, 3*time.Second) {
+		_ = background.Stop(paths.DataDir, 2*time.Second)
+		return errors.New("it didn't start; see " + logPath)
+	}
+	return nil
+}
+
+// runBackground is the twtxter that syncs on once the interface is hidden,
+// printing new twts and mentions to the terminal t (see package
+// background).
+func runBackground(cfg *config.Config, paths config.Paths, t background.Terminal) error {
+	release, err := background.Hold(paths.DataDir)
+	if errors.Is(err, background.ErrRunning) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
+	// Let the interface that started us finish quitting.
+	background.WaitParent(5 * time.Second)
+
+	st, err := store.Open(filepath.Join(paths.DataDir, "twtxter.db"))
+	if err != nil {
+		return fmt.Errorf("opening database: %w", err)
+	}
+	defer st.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	defer stop()
+	o := ui.Options{
+		Service: core.New(cfg, st, version),
+		Config:  cfg,
+		Paths:   paths,
+		Caps:    media.Caps{Term: t.Term, Tmux: t.Tmux},
+		Version: version,
+	}
+	return ui.RunBackground(ctx, o, t.Dark, func() bool { return t.Gone(os.Stdout) })
 }
