@@ -148,7 +148,7 @@ func Default() *Config {
 			RelativeTime: true,
 			Mouse:        true,
 			MarkRead:     "on-select",
-			SoftLimit:    280,
+			SoftLimit:    0,
 			SidebarWidth: 26,
 			ThreadRatio:  60,
 			PreviewLines: 2,
