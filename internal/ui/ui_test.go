@@ -22,6 +22,7 @@ import (
 	"git.mills.io/fastidious/twtxter/internal/fixtures"
 	"git.mills.io/fastidious/twtxter/internal/media"
 	"git.mills.io/fastidious/twtxter/internal/store"
+	"git.mills.io/fastidious/twtxter/internal/theme"
 	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
@@ -1621,5 +1622,67 @@ func TestKittyUploadFollowsFrame(t *testing.T) {
 	// first drawn (and cached) with: more cells are Kitty placeholders.
 	if after := strings.Count(h.app.View().Content, "\U0010EEEE"); after <= before {
 		t.Errorf("Kitty placeholder cells %d → %d: the card still shows half-blocks", before, after)
+	}
+}
+
+// A followed feed that can't be fetched is dimmed in the sidebar, with no
+// ⚠, in every theme and appearance: a custom theme without a faint color
+// too.
+func TestSidebarDimsFailingFeed(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	st := h.svc.Store
+	bad, err := st.FeedByURL(h.fx.URL("lyse"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := st.FeedByURL(h.fx.URL("movq"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.RecordFetch(bad.ID, store.FetchState{Error: "connection refused", NextFetch: time.Now().Add(time.Hour)})
+	ix, err := h.svc.BuildIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.Update(indexMsg{ix: ix})
+	dir := h.app.paths.ThemesDir
+	if err := os.WriteFile(filepath.Join(dir, "nofaint.toml"), []byte("[dark]\nfaint = \"none\"\n[light]\nfaint = \"none\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	row := func(side, nick string) string {
+		for _, l := range strings.Split(side, "\n") {
+			if strings.Contains(ansi.Strip(l), "● "+nick) {
+				return l
+			}
+		}
+		t.Fatalf("no sidebar row for %s:\n%s", nick, ansi.Strip(side))
+		return ""
+	}
+	for _, name := range theme.Names(dir) {
+		th, err := theme.Load(name, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dark := range []bool{true, false} {
+			h.app.theme, h.app.dark = th, dark
+			h.app.applyTheme()
+			s := h.app.st
+			if s.faint.Render("x") == "x" || s.faint.Render("x") == s.text.Render("x") {
+				t.Errorf("%s (dark=%v): faint doesn't dim", name, dark)
+			}
+			side := h.app.renderSidebar(40, 48, false, false)
+			b := row(side, bad.DisplayNick())
+			if strings.Contains(b, "⚠") {
+				t.Errorf("%s (dark=%v): failing feed has a ⚠: %q", name, dark, b)
+			}
+			if !strings.Contains(b, s.faint.Render("●")+" "+s.faint.Render(bad.DisplayNick())) {
+				t.Errorf("%s (dark=%v): failing feed isn't dimmed: %q", name, dark, b)
+			}
+			g := row(side, good.DisplayNick())
+			if !strings.Contains(g, s.author(good.URL).Render("●")+" "+s.text.Render(good.DisplayNick())) {
+				t.Errorf("%s (dark=%v): healthy feed is dimmed: %q", name, dark, g)
+			}
+		}
 	}
 }

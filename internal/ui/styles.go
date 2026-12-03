@@ -41,6 +41,10 @@ func newStyles(p theme.Palette) *styles {
 	s.text = fg(p.Text)
 	s.muted = fg(p.Muted)
 	s.faint = fg(p.Faint)
+	if p.Faint == nil {
+		// A theme without a faint color (faint = "none") still dims.
+		s.faint = n.Faint(true)
+	}
 	s.accent = fg(p.Accent)
 	s.bold = s.text.Bold(true)
 	s.italic = s.muted.Italic(true)

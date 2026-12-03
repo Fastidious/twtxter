@@ -119,7 +119,13 @@ func (a *App) buildItems() []item {
 }
 
 func needsAttention(f *store.Feed) bool {
-	return f.Error != "" || f.NickChange != "" || f.PendingRedirect != "" || f.CertChange != ""
+	return f.Error != "" || needsReview(f)
+}
+
+// needsReview reports a change you have to accept or reject: a new nick, a
+// permanent redirect or a changed certificate.
+func needsReview(f *store.Feed) bool {
+	return f.NickChange != "" || f.PendingRedirect != "" || f.CertChange != ""
 }
 
 // insertDivider adds "── N new since you left ──" below the new twts.

@@ -49,7 +49,8 @@ type sideItem struct {
 	label  string
 	icon   string
 	count  int  // unread count
-	alert  bool // feed needs attention
+	alert  bool // feed has a change to review
+	failed bool // feed's last fetch failed: shown dimmed
 	header bool
 	url    string
 }
@@ -87,7 +88,7 @@ func (s *sidebar) build(ix *core.Index, current view) {
 	for _, f := range ix.Feeds {
 		if f.Kind == store.KindFollow {
 			feeds = append(feeds, f)
-			if f.NickChange != "" || f.PendingRedirect != "" || f.CertChange != "" {
+			if needsReview(f) {
 				items[5].alert = true
 			}
 		}
@@ -100,11 +101,12 @@ func (s *sidebar) build(ix *core.Index, current view) {
 	}
 	for _, f := range feeds {
 		items = append(items, sideItem{
-			v:     view{kind: vFeed, feedID: f.ID},
-			label: f.DisplayNick(),
-			count: f.Unread,
-			alert: needsAttention(f),
-			url:   f.URL,
+			v:      view{kind: vFeed, feedID: f.ID},
+			label:  f.DisplayNick(),
+			count:  f.Unread,
+			alert:  needsReview(f),
+			failed: f.Error != "",
+			url:    f.URL,
 		})
 	}
 	s.items = items
@@ -166,7 +168,7 @@ func (a *App) renderSidebar(width, height int, focused, rail bool) string {
 		case rail:
 			icon := it.icon
 			if it.v.kind == vFeed {
-				icon = st.author(it.url).Render("●")
+				icon = feedDot(it, st)
 			} else if cur {
 				icon = st.accent.Render(icon)
 			} else {
@@ -184,7 +186,11 @@ func (a *App) renderSidebar(width, height int, focused, rail bool) string {
 			}
 			var label string
 			if it.v.kind == vFeed {
-				label = st.author(it.url).Render("●") + " " + a.followName(it.label, it.url, st.text)
+				name := st.text
+				if it.failed {
+					name = st.faint
+				}
+				label = feedDot(it, st) + " " + a.followName(it.label, it.url, name)
 			} else {
 				ls := st.muted
 				if cur {
@@ -223,6 +229,15 @@ func (a *App) renderSidebar(width, height int, focused, rail bool) string {
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// feedDot is a followed feed's dot: its author color, or faint like the
+// rest of the entry while the feed can't be fetched.
+func feedDot(it sideItem, st *styles) string {
+	if it.failed {
+		return st.faint.Render("●")
+	}
+	return st.author(it.url).Render("●")
 }
 
 func (s *sidebar) hit(y int) (int, bool) {
