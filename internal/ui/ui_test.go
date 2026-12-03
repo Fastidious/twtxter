@@ -321,6 +321,59 @@ func TestReplyComposerHidesAddressing(t *testing.T) {
 	}
 }
 
+// "r" on a reply starts the box with a quote of it, which the sent twt
+// carries on its own line; "R" and the conversation's first twt get none.
+func TestReplyQuotesTheTwt(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	var reply *store.Twt
+	for i := 0; i < 60 && reply == nil; i++ {
+		if tw := h.app.selectedTwt(); tw != nil && !h.app.ix.IsOwn(tw) && h.app.ix.RootOf(tw) != tw.Hash &&
+			len(twtxt.QuoteLines(tw.Text, 2, 120)) > 0 {
+			reply = tw
+			break
+		}
+		h.key("down")
+	}
+	if reply == nil {
+		t.Fatal("no reply in the timeline")
+	}
+	h.app.do(ActReply)
+	c := h.app.overlays[len(h.app.overlays)-1].(*composer)
+	quote := core.ReplyQuote(h.app.ix, reply)
+	if !strings.HasPrefix(quote, "> ") || c.ta.Value() != c.shortenMentions(quote) {
+		t.Fatalf("reply box = %q, want the quote %q", c.ta.Value(), quote)
+	}
+	h.app.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if h.app.overlays[len(h.app.overlays)-1] != c {
+		t.Fatalf("a reply that is only the quote was sent")
+	}
+	for _, r := range "Agreed" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	h.dump("reply-quote")
+	final := c.finalText(h.app)
+	prefix := strings.TrimRight(core.ReplyText(h.app.ix, reply, false), " ")
+	want := prefix + "\u2028" + strings.ReplaceAll(strings.TrimSuffix(quote, "\n\n"), "\n", "\u2028") + "\u2028\u2028Agreed"
+	if final != want {
+		t.Errorf("final text\n got %q\nwant %q", final, want)
+	}
+	doc := twtxt.ParseText(final)
+	quoted := false
+	for _, tk := range doc.Tokens {
+		quoted = quoted || tk.Quote
+	}
+	if !quoted {
+		t.Errorf("the quote doesn't parse as one: %q", final)
+	}
+	h.key("esc")
+
+	h.app.do(ActBranch)
+	if c := h.app.overlays[len(h.app.overlays)-1].(*composer); c.ta.Value() != "" {
+		t.Errorf("branch box = %q, want it empty", c.ta.Value())
+	}
+}
+
 func TestNickDisambiguation(t *testing.T) {
 	h := newHarness(t, media.ProtoIdenticon)
 	h.size(160, 48)

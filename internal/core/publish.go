@@ -75,13 +75,6 @@ func (s *Service) mutate(fn func(ff *twtxt.FeedFile) (Change, error)) (Change, e
 // Post appends a new twt (and writes an archive of the oldest twts if the
 // feed grew past archive.max_twts).
 func (s *Service) Post(ctx context.Context, text string) (Change, error) {
-	return s.PostReply(ctx, text, "")
-}
-
-// PostReply posts a twt that answers the twt hash to, remembering which:
-// a reply in conversation carries only the conversation's subject, so
-// nothing else tells your threads which twt it answers.
-func (s *Service) PostReply(ctx context.Context, text, to string) (Change, error) {
 	text = twtxt.SanitizeText(text)
 	if text == "" {
 		return Change{}, ErrEmpty
@@ -105,10 +98,6 @@ func (s *Service) PostReply(ctx context.Context, text, to string) (Change, error
 	})
 	if err != nil {
 		return ch, err
-	}
-	if to != "" {
-		// Without the record the reply is placed by its mention instead.
-		_ = s.Store.SetReplyTo(ch.Hash, to)
 	}
 	_, err = s.SyncOwn(ctx)
 	return ch, err
@@ -157,7 +146,6 @@ func (s *Service) Edit(ctx context.Context, hash, text string, keepTimestamp boo
 	if err != nil {
 		return ch, err
 	}
-	_ = s.Store.MoveReplyTo(ch.Was, ch.Hash)
 	_, err = s.SyncOwn(ctx)
 	return ch, err
 }
@@ -175,7 +163,6 @@ func (s *Service) Delete(ctx context.Context, hash string) (Change, error) {
 	if err != nil {
 		return ch, err
 	}
-	_ = s.Store.DeleteReplyTo(hash)
 	_, err = s.SyncOwn(ctx)
 	return ch, err
 }

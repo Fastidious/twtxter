@@ -58,11 +58,18 @@ func previewLines(text string, width, n int) []string {
 	return lines
 }
 
-// replyTo names who a reply answers: the parent's author, or the hash when
-// the parent isn't known.
+// replyTo names who a reply answers: whom a reply in conversation
+// addresses, else the author of the twt its subject names.
 func (a *App) replyTo(t *store.Twt) string {
 	if t.Subject == "" || t.Subject == t.Hash {
 		return ""
+	}
+	// A reply in conversation carries the conversation's subject whoever it
+	// answers: name the person it addresses.
+	if a.ix.RootOf(t) == t.Subject {
+		if m, ok := a.ix.Addressee(t); ok {
+			return a.st.faint.Render("re ") + a.inlineName(a.ix.NickFor(m), m.URL, a.st.author(m.URL).Bold(false))
+		}
 	}
 	p := a.ix.Parent(t)
 	if p == nil {

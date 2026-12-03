@@ -209,6 +209,9 @@ var migrations = []string{
 	// The twt each of your conversation replies answers: the reply itself
 	// carries only the conversation's subject.
 	`CREATE TABLE reply_to (hash TEXT PRIMARY KEY, parent TEXT NOT NULL)`,
+	// Replies in conversation sit at the top level again, so nothing needs
+	// to know which twt each of yours answers.
+	`DROP TABLE reply_to`,
 }
 
 func (s *Store) migrate() error {
@@ -692,45 +695,6 @@ func (s *Store) Get(key string) string {
 func (s *Store) Set(key, value string) error {
 	_, err := s.db.Exec(`INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
-}
-
-// SetReplyTo records that your twt hash answers the twt parent.
-func (s *Store) SetReplyTo(hash, parent string) error {
-	_, err := s.db.Exec(`INSERT INTO reply_to(hash, parent) VALUES (?, ?) ON CONFLICT(hash) DO UPDATE SET parent = excluded.parent`, hash, parent)
-	return err
-}
-
-// MoveReplyTo carries the twt a reply answers over to its edited hash.
-func (s *Store) MoveReplyTo(was, hash string) error {
-	if was == hash {
-		return nil
-	}
-	_, err := s.db.Exec(`UPDATE OR REPLACE reply_to SET hash = ? WHERE hash = ?`, hash, was)
-	return err
-}
-
-// DeleteReplyTo forgets which twt a deleted reply answered.
-func (s *Store) DeleteReplyTo(hash string) error {
-	_, err := s.db.Exec(`DELETE FROM reply_to WHERE hash = ?`, hash)
-	return err
-}
-
-// ReplyTos returns your replies' hashes -> the hash each answers.
-func (s *Store) ReplyTos() (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT hash, parent FROM reply_to`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var h, p string
-		if err := rows.Scan(&h, &p); err != nil {
-			return nil, err
-		}
-		out[h] = p
-	}
-	return out, rows.Err()
 }
 
 // ErrNotFound is returned when a lookup finds nothing.

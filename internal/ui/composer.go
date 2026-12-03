@@ -48,6 +48,9 @@ type composer struct {
 	// prefix is the reply addressing — "(#hash) @<nick url> " — kept out of
 	// the text box and prepended when sending.
 	prefix string
+	// quote is the quote of the twt replied to that the box started with
+	// (see core.ReplyQuote): a reply that is still only that is empty.
+	quote string
 	// mentions maps the short "@nick" forms shown in the box to feed URLs,
 	// so they expand to "@<nick url>" on send even when nicks are ambiguous.
 	mentions map[string]string
@@ -81,6 +84,9 @@ func (a *App) newTwtText() string {
 func (a *App) openComposer(mode composeMode, to *store.Twt, body, prefix string) tea.Cmd {
 	c := &composer{mode: mode, to: to, prefix: prefix, mentions: map[string]string{}}
 	text := c.shortenMentions(body)
+	if mode == composeReply {
+		c.quote = strings.TrimSpace(text)
+	}
 	w := min(84, a.width-6)
 	ta := textarea.New()
 	ta.ShowLineNumbers = false
@@ -274,6 +280,9 @@ func (c *composer) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 			}
 			return true, nil
 		case "ctrl+s", "ctrl+enter", "alt+enter":
+			if c.quote != "" && strings.TrimSpace(c.ta.Value()) == c.quote {
+				return false, a.toast(toastInfo, "Write your reply below the quote")
+			}
 			if c.mode == composeEdit && a.ix.ReplyCount(c.to.Hash) > 0 {
 				c.confirm = true
 				return false, nil
@@ -317,7 +326,13 @@ func (c *composer) editor() tea.Cmd {
 }
 
 func (c *composer) finalText(a *App) string {
-	return twtxt.SanitizeText(c.prefix + a.expandMentions(c.ta.Value(), c.mentions))
+	prefix, body := c.prefix, a.expandMentions(c.ta.Value(), c.mentions)
+	// A quote only counts at the start of a line: right after the
+	// addressing, it would be plain text.
+	if prefix != "" && strings.HasPrefix(strings.TrimLeft(body, " "), ">") {
+		prefix = strings.TrimRight(prefix, " ") + "\n"
+	}
+	return twtxt.SanitizeText(prefix + body)
 }
 
 func (c *composer) submit(a *App, confirmed bool) tea.Cmd {
@@ -330,10 +345,6 @@ func (c *composer) submit(a *App, confirmed bool) tea.Cmd {
 	case composeEdit:
 		hash := c.to.Hash
 		return a.runChange(func(ctx context.Context) (core.Change, error) { return svc.Edit(ctx, hash, text, true) })
-	case composeReply:
-		a.draft = ""
-		to := c.to.Hash
-		return a.runChange(func(ctx context.Context) (core.Change, error) { return svc.PostReply(ctx, text, to) })
 	default:
 		a.draft = ""
 		return a.runChange(func(ctx context.Context) (core.Change, error) { return svc.Post(ctx, text) })

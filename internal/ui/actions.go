@@ -65,11 +65,12 @@ func (a *App) do(act Action) tea.Cmd {
 		if t == nil {
 			return a.toast(toastInfo, "Select a twt to reply to")
 		}
-		mode := composeReply
+		mode, quote := composeReply, core.ReplyQuote(a.ix, t)
 		if act == ActBranch {
-			mode = composeBranch
+			// A branch nests under t in every client: no quote needed.
+			mode, quote = composeBranch, ""
 		}
-		return a.openComposer(mode, t, "", core.ReplyText(a.ix, t, act == ActBranch))
+		return a.openComposer(mode, t, quote, core.ReplyText(a.ix, t, act == ActBranch))
 	case ActEdit:
 		t := a.selectedTwt()
 		if t == nil || !a.ix.IsOwn(t) {

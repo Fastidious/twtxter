@@ -174,3 +174,25 @@ func ReplyText(ix *Index, to *store.Twt, branch bool) string {
 	}
 	return b.String()
 }
+
+// Quoting: how much of the twt a reply answers its text box starts with.
+const (
+	quoteLines = 2
+	quoteChars = 120
+)
+
+// ReplyQuote is what a reply in conversation to t starts with: when t isn't
+// the conversation's first twt, its first lines as a "> " quote and a blank
+// line, since the reply itself carries only the conversation's subject and
+// would not otherwise say which twt it answers. It's empty for the first
+// twt, and for a twt with nothing to quote.
+func ReplyQuote(ix *Index, t *store.Twt) string {
+	if ix.RootOf(t) == t.Hash {
+		return ""
+	}
+	lines := twtxt.QuoteLines(t.Text, quoteLines, quoteChars)
+	if len(lines) == 0 {
+		return ""
+	}
+	return "> " + strings.Join(lines, "\n> ") + "\n\n"
+}
