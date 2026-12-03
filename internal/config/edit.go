@@ -30,6 +30,19 @@ func SetPublish(path string, p Publish) error {
 	})
 }
 
+// SetSync updates how often feeds are fetched, in place: [sync] interval
+// and respect_refresh, and [discovery] peek_interval.
+func SetSync(path string, interval time.Duration, respectRefresh bool, peekInterval time.Duration) error {
+	return edit(path, func(lines []string) []string {
+		lines = setKey(lines, "sync", "interval", tomlString(FormatDuration(interval)))
+		lines = setKey(lines, "sync", "respect_refresh", strconv.FormatBool(respectRefresh))
+		return setKey(lines, "discovery", "peek_interval", tomlString(FormatDuration(peekInterval)))
+	}, func(c *Config) bool {
+		return c.Sync.Interval.Duration == interval && c.Sync.RespectRefresh == respectRefresh &&
+			c.Discovery.PeekInterval.Duration == peekInterval
+	})
+}
+
 // SetMeURL updates [me] url in place.
 func SetMeURL(path, url string) error {
 	return edit(path, func(lines []string) []string {

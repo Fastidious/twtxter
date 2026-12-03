@@ -230,6 +230,31 @@ func (s *Service) interval(f *store.Feed, meta twtxt.Metadata) time.Duration {
 	return d
 }
 
+// Reschedule counts each fetched feed's next fetch again from its last one,
+// with the intervals now configured, so a changed interval applies right
+// away instead of after the wait the old one set. A feed that keeps failing
+// keeps backing off. It waits for a sync under way to finish.
+func (s *Service) Reschedule() error {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	feeds, err := s.Store.Feeds(store.KindFollow, store.KindPeek)
+	if err != nil {
+		return err
+	}
+	next := map[int64]time.Time{}
+	for _, f := range feeds {
+		if f.LastFetch.IsZero() {
+			continue // never fetched: due already
+		}
+		d := s.interval(f, f.Meta)
+		if f.Failures > 0 {
+			d = fetch.Backoff(d, f.Failures)
+		}
+		next[f.ID] = f.LastFetch.Add(d)
+	}
+	return s.Store.SetNextFetch(next)
+}
+
 // fetchFeed fetches and stores one feed.
 func (s *Service) fetchFeed(ctx context.Context, f *store.Feed) SyncEvent {
 	ua := s.FollowerUA()

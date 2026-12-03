@@ -52,6 +52,13 @@ const (
 	MaxDelay = time.Hour
 )
 
+// The shortest waits between fetches of a feed: one you follow, and one
+// discovery peeks at. Shorter ones in the config are raised to these.
+const (
+	MinSyncInterval = time.Minute
+	MinPeekInterval = 10 * time.Minute
+)
+
 type Sync struct {
 	Interval       Duration `toml:"interval"`
 	Concurrency    int      `toml:"concurrency"`
@@ -286,9 +293,9 @@ func (c *Config) validate() []string {
 		bad("notify.terminal", c.Notify.Terminal, d.Notify.Terminal)
 		c.Notify.Terminal = d.Notify.Terminal
 	}
-	if c.Sync.Interval.Duration < time.Minute {
+	if c.Sync.Interval.Duration < MinSyncInterval {
 		bad("sync.interval", c.Sync.Interval.String(), "1m minimum")
-		c.Sync.Interval = dur(time.Minute)
+		c.Sync.Interval = dur(MinSyncInterval)
 	}
 	if c.Sync.Concurrency < 1 || c.Sync.Concurrency > 64 {
 		bad("sync.concurrency", fmt.Sprint(c.Sync.Concurrency), d.Sync.Concurrency)
@@ -307,8 +314,8 @@ func (c *Config) validate() []string {
 		bad("publish.delay_for", c.Publish.DelayFor.String(), FormatDuration(d.Publish.DelayFor.Duration)+" (it must be between 10s and 1h)")
 		c.Publish.DelayFor = d.Publish.DelayFor
 	}
-	if c.Discovery.PeekInterval.Duration < 10*time.Minute {
-		c.Discovery.PeekInterval = dur(10 * time.Minute)
+	if c.Discovery.PeekInterval.Duration < MinPeekInterval {
+		c.Discovery.PeekInterval = dur(MinPeekInterval)
 	}
 	if c.Archive.MaxTwts < 10 {
 		bad("archive.max_twts", fmt.Sprint(c.Archive.MaxTwts), d.Archive.MaxTwts)

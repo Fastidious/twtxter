@@ -482,3 +482,56 @@ func TestReplyToStarterFollowsTheirFollowUp(t *testing.T) {
 		t.Errorf("Parent(my reply) = %v, want joe's follow-up", p)
 	}
 }
+
+// Changing the intervals counts each feed's next fetch again from its last
+// one; a failing feed keeps backing off, and peeks use their own interval.
+func TestReschedule(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	joe, gone := fx.url("/joe.txt"), fx.url("/gone.txt")
+	fx.serve("/joe.txt", "# nick = joe\n# refresh = 7200\n2025-01-01T10:00:00Z\thello\n")
+	for nick, u := range map[string]string{"joe": joe, "gone": gone} {
+		if _, err := fx.svc.Follow(ctx, nick, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fx.sync(false)
+	next := func(u string) (*store.Feed, time.Duration) {
+		feeds, err := fx.svc.Store.Feeds(store.KindFollow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range feeds {
+			if f.URL == u {
+				return f, f.NextFetch.Sub(f.LastFetch).Round(time.Second)
+			}
+		}
+		t.Fatalf("no feed %s", u)
+		return nil, 0
+	}
+	if _, d := next(joe); d != 2*time.Hour {
+		t.Fatalf("joe's refresh hint not honored: next fetch in %v", d)
+	}
+
+	fx.svc.Cfg.Sync.Interval.Duration = 3 * time.Hour
+	if err := fx.svc.Reschedule(); err != nil {
+		t.Fatal(err)
+	}
+	if _, d := next(joe); d != 3*time.Hour {
+		t.Errorf("joe: next fetch in %v, want 3h", d)
+	}
+	if f, d := next(gone); f.Failures != 1 || d != 6*time.Hour {
+		t.Errorf("gone: %d failures, next fetch in %v, want 6h", f.Failures, d)
+	}
+
+	fx.svc.Cfg.Sync.Interval.Duration = time.Minute
+	fx.svc.Reschedule()
+	if _, d := next(joe); d != 2*time.Hour {
+		t.Errorf("joe: next fetch in %v, want the 2h hint", d)
+	}
+	fx.svc.Cfg.Sync.RespectRefresh = false
+	fx.svc.Reschedule()
+	if f, d := next(joe); d != time.Minute || !f.NextFetch.Before(time.Now().Add(time.Minute)) {
+		t.Errorf("joe: next fetch in %v, want 1m", d)
+	}
+}

@@ -408,6 +408,29 @@ func (s *Store) RecordFetch(id int64, st FetchState) error {
 	return err
 }
 
+// SetNextFetch sets when each of the feeds (by ID) is next due.
+func (s *Store) SetNextFetch(next map[int64]time.Time) error {
+	if len(next) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	st, err := tx.Prepare(`UPDATE feeds SET next_fetch = ? WHERE id = ?`)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	for id, t := range next {
+		if _, err := st.Exec(unix(t), id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // ScheduleNow makes feeds due immediately (manual refresh).
 func (s *Store) ScheduleNow(kinds ...FeedKind) error {
 	q := `UPDATE feeds SET next_fetch = 0`

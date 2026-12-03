@@ -232,8 +232,8 @@ terminal window's or tmux pane's only command.
 |---|---|---|
 | `me.nick`, `me.url`, `me.feed_file` | — | your identity, the public URL (used for twt hashes) and the local file |
 | `publish.hook`, `publish.timeout` | `""`, `"60s"` | see above |
-| `sync.interval` | `"10m"` | minimum time between fetches of a feed |
-| `sync.respect_refresh` | `true` | honor a feed's `# refresh` when it is longer |
+| `sync.interval` | `"10m"` | minimum time between fetches of a feed (at least `1m`). The palette's "Sync settings…" changes it, along with `sync.respect_refresh` and `discovery.peek_interval`, without a restart |
+| `sync.respect_refresh` | `true` | honor a feed's `# refresh` when it is longer (up to a day) |
 | `sync.concurrency`, `sync.timeout` | `8`, `"20s"` | parallel fetches and per-request timeout |
 | `ui.theme` | `"twtxter"` | `twtxter`, `catppuccin`, `tokyonight`, `gruvbox`, `ansi` or a custom theme name. Picking a theme (`T` or the palette) saves it here |
 | `ui.mode` | `"auto"` | `auto` follows the terminal background; `dark`, `light` |
@@ -249,7 +249,7 @@ terminal window's or tmux pane's only command.
 | `images.avatars`, `images.inline_media` | `true`, `true` | |
 | `notify.toast`, `notify.terminal` | `true`, `"auto"` | terminal: `osc9`, `osc777`, `osc99`, `bell`, `off` |
 | `discovery.peek` | `true` | anonymously fetch feeds that mention you or that your follows talk to |
-| `discovery.peek_interval`, `discovery.max_peek_feeds` | `"1h"`, `200` | |
+| `discovery.peek_interval`, `discovery.max_peek_feeds` | `"1h"`, `200` | the interval is at least `10m` |
 | `archive.enabled`, `archive.max_twts`, `archive.keep` | `true`, `1000`, `100` | move your oldest twts into `twtxt-YYYY-MM-DD.txt` archives, once they're published (see Archiving) |
 
 Filters hide or dim twts:

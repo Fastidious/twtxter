@@ -64,6 +64,7 @@ const (
 	ActToggleBots  Action = "toggle_bots"
 	ActLoadArchive Action = "load_archive"
 	ActPublishCfg  Action = "publishing_settings"
+	ActSyncCfg     Action = "sync_settings"
 	ActBackground  Action = "background"
 	ActImport      Action = "import_follows"
 )
@@ -132,6 +133,7 @@ var defaultBindings = []binding{
 	{ActToggleBots, []string{"B"}, "hide/show bots & bridges", "App"},
 	{ActLoadArchive, []string{"L"}, "load archived twts of feed", "App"},
 	{ActPublishCfg, nil, "publishing settings", "App"},
+	{ActSyncCfg, nil, "sync settings: how often feeds are fetched", "App"},
 	{ActBackground, []string{"ctrl+z"}, "hide, keep syncing in the background", "App"},
 	{ActHelp, []string{"?"}, "help", "App"},
 	{ActQuit, []string{"q", "ctrl+c"}, "quit", "App"},

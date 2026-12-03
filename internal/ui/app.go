@@ -435,6 +435,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case infoMsg:
 		cmds = append(cmds, a.toast(toastInfo, string(msg)))
 
+	case rescheduledMsg:
+		if msg.err != nil {
+			cmds = append(cmds, a.toast(toastErr, "Rescheduling feeds: "+msg.err.Error()))
+		} else {
+			cmds = append(cmds, a.startSync(false)) // fetch what's due now
+		}
+
 	case tea.KeyPressMsg:
 		if len(a.overlays) > 0 {
 			cmds = append(cmds, a.updateOverlay(msg))

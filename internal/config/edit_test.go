@@ -54,6 +54,46 @@ func TestSetPublish(t *testing.T) {
 	}
 }
 
+func TestSetSync(t *testing.T) {
+	cases := map[string]string{
+		"rendered template": Render(Me{Nick: "me", URL: "https://me.example/twtxt.txt", FeedFile: "/tmp/twtxt.txt"}, ""),
+		"no tables":         "# my config\n[me]\nnick = \"me\"\n",
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "config.toml")
+			os.WriteFile(p, []byte(content), 0o600)
+			if err := SetSync(p, 90*time.Minute, false, 6*time.Hour); err != nil {
+				t.Fatal(err)
+			}
+			cfg, warnings, err := Load(p)
+			if err != nil || len(warnings) > 0 {
+				t.Fatal(err, warnings)
+			}
+			if cfg.Sync.Interval.Duration != 90*time.Minute || cfg.Sync.RespectRefresh || cfg.Discovery.PeekInterval.Duration != 6*time.Hour {
+				t.Errorf("got %+v %+v", cfg.Sync, cfg.Discovery)
+			}
+			b, _ := os.ReadFile(p)
+			s := string(b)
+			assignments := 0
+			for _, l := range strings.Split(s, "\n") {
+				if strings.HasPrefix(strings.TrimSpace(l), "interval =") {
+					assignments++
+				}
+			}
+			if assignments != 1 || !strings.Contains(s, "interval = '90m'") || !strings.Contains(s, "peek_interval = '6h'") {
+				t.Errorf("intervals not cleanly set:\n%s", s)
+			}
+			// Everything else is untouched.
+			for _, keep := range []string{"# my config", "# minimum time between fetches of a feed", "concurrency = 8"} {
+				if strings.Contains(content, keep) && !strings.Contains(s, keep) {
+					t.Errorf("lost %q:\n%s", keep, s)
+				}
+			}
+		})
+	}
+}
+
 func TestSetMeURL(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.toml")
 	os.WriteFile(p, []byte(Render(Me{Nick: "me", URL: "https://tilde.town", FeedFile: "/tmp/t.txt"}, "")), 0o644)

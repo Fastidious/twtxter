@@ -206,6 +206,8 @@ func (a *App) do(act Action) tea.Cmd {
 		return a.openMetaEditor()
 	case ActPublishCfg:
 		return a.openPublishSettings()
+	case ActSyncCfg:
+		return a.openSyncSettings()
 	case ActRetryHook:
 		if _, ok := a.svc.Holding(); ok {
 			return a.releaseHold()
