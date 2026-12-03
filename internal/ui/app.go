@@ -177,6 +177,7 @@ func New(o Options) *App {
 		now:           time.Now(),
 		knownMentions: map[int64]bool{},
 		firstIndex:    true,
+		sideHidden:    o.Service.Store.Get(keySideHidden) == "1",
 		startTime:     time.Now(),
 		peeked:        map[string]bool{},
 		rects:         map[pane]rect{},
@@ -195,6 +196,17 @@ func New(o Options) *App {
 	}
 	a.ownMod = o.Service.OwnModTime()
 	return a
+}
+
+// keySideHidden remembers in the store whether the sidebar was hidden, so
+// the next start opens the way the last one was left.
+const keySideHidden = "sidebar_hidden"
+
+func boolKV(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
 }
 
 func (a *App) applyTheme() {

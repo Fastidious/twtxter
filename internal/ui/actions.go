@@ -188,6 +188,7 @@ func (a *App) do(act Action) tea.Cmd {
 		if a.sideHidden && a.focus == paneSide {
 			a.focus = paneList
 		}
+		_ = a.svc.Store.Set(keySideHidden, boolKV(a.sideHidden))
 	case ActView1, ActView2, ActView3, ActView4, ActView5, ActView6, ActView7:
 		k := map[Action]viewKind{ActView1: vTimeline, ActView2: vMentions, ActView3: vThreads, ActView4: vBookmarks, ActView5: vDiscover, ActView6: vFeeds, ActView7: vMe}[act]
 		a.focus = paneList

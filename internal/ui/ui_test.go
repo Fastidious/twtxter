@@ -110,6 +110,8 @@ func (h *harness) key(keys ...string) {
 			msg = tea.KeyPressMsg{Code: tea.KeyLeft}
 		case "ctrl+p":
 			msg = tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl}
+		case "ctrl+b":
+			msg = tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl}
 		case "home":
 			msg = tea.KeyPressMsg{Code: tea.KeyHome}
 		case "end":
@@ -1716,6 +1718,30 @@ func TestKittyUploadFollowsFrame(t *testing.T) {
 	// first drawn (and cached) with: more cells are Kitty placeholders.
 	if after := strings.Count(h.app.View().Content, "\U0010EEEE"); after <= before {
 		t.Errorf("Kitty placeholder cells %d → %d: the card still shows half-blocks", before, after)
+	}
+}
+
+// Hiding or showing the sidebar is remembered: the next start opens the
+// same way.
+func TestSidebarToggleRemembered(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	restart := func() *App {
+		return New(Options{Service: h.svc, Config: h.app.cfg, Paths: h.app.paths, Caps: media.Caps{Term: "test"}, Version: "test"})
+	}
+	if restart().sideHidden {
+		t.Fatal("sidebar hidden on a first start")
+	}
+	h.key("ctrl+b")
+	if !h.app.sideHidden {
+		t.Fatal("ctrl+b didn't hide the sidebar")
+	}
+	if !restart().sideHidden {
+		t.Error("sidebar shown again after a restart; want it still hidden")
+	}
+	h.key("ctrl+b")
+	if restart().sideHidden {
+		t.Error("sidebar hidden after a restart; want it shown again")
 	}
 }
 
