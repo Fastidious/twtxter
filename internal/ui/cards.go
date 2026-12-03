@@ -203,7 +203,7 @@ func (a *App) threadHint(t *store.Twt, width int) string {
 	if f := a.ix.Feed(rt); f != nil {
 		nick = f.DisplayNick()
 	}
-	snippet := twtxt.PlainText(a.ix.Doc(rt).Tokens, a.ix.NickFor)
+	snippet := a.snippet(rt)
 	s := a.st.faint.Render("↳ re ") + a.inlineName(nick, rt.FeedURL, a.st.author(rt.FeedURL).Faint(true)) + a.st.faint.Render(": "+snippet)
 	return ansi.Truncate(s, width, "…")
 }

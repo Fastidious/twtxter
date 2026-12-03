@@ -23,19 +23,30 @@ func (a *App) rowAvatarW(width int) int {
 
 // snippet is the plain-text preview of a twt. Replies start with the
 // conventional @-mention of whoever they answer, which the row header
-// already shows ("re nick"), so leading mentions are dropped.
+// already shows ("re nick"), so leading mentions are dropped, and so are
+// quoted lines, which are someone else's words: the preview shows the
+// twt's own, unless it holds nothing else.
 func (a *App) snippet(t *store.Twt) string {
 	toks := a.ix.Doc(t).Tokens
 	if t.Subject != "" {
 		i := 0
-		for i < len(toks) && (toks[i].Kind == twtxt.KMention || toks[i].Kind == twtxt.KText && strings.TrimSpace(toks[i].Text) == "") {
+		for i < len(toks) && (toks[i].Kind == twtxt.KMention || twtxt.IsAddressingText(toks[i])) {
 			i++
 		}
 		if i < len(toks) {
 			toks = toks[i:]
 		}
 	}
-	s := twtxt.PlainText(toks, a.ix.NickFor)
+	own := make([]twtxt.Token, 0, len(toks))
+	for _, tk := range toks {
+		if !tk.Quote {
+			own = append(own, tk)
+		}
+	}
+	s := twtxt.PlainText(own, a.ix.NickFor)
+	if s == "" {
+		s = twtxt.PlainText(toks, a.ix.NickFor)
+	}
 	if s == "" {
 		s = "(empty twt)"
 	}
@@ -58,18 +69,16 @@ func previewLines(text string, width, n int) []string {
 	return lines
 }
 
-// replyTo names who a reply answers: whom a reply in conversation
-// addresses, else the author of the twt its subject names.
+// replyTo names who a reply answers: whom it addresses, else the author of
+// the twt its subject names.
 func (a *App) replyTo(t *store.Twt) string {
 	if t.Subject == "" || t.Subject == t.Hash {
 		return ""
 	}
 	// A reply in conversation carries the conversation's subject whoever it
-	// answers: name the person it addresses.
-	if a.ix.RootOf(t) == t.Subject {
-		if m, ok := a.ix.Addressee(t); ok {
-			return a.st.faint.Render("re ") + a.inlineName(a.ix.NickFor(m), m.URL, a.st.author(m.URL).Bold(false))
-		}
+	// answers: the person it addresses says more.
+	if m, ok := a.ix.Addressee(t); ok {
+		return a.st.faint.Render("re ") + a.inlineName(a.ix.NickFor(m), m.URL, a.st.author(m.URL).Bold(false))
 	}
 	p := a.ix.Parent(t)
 	if p == nil {

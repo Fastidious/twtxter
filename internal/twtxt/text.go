@@ -98,8 +98,13 @@ func SubjectOf(raw string) *Subject {
 	return nil
 }
 
+// QuoteIntro follows the mention of a reply that starts with a quote, which
+// begins on the next line: "@<lyse https://…>, re:".
+const QuoteIntro = ", re:"
+
 // SplitAddressing separates a reply's addressing — the subject and the
-// @-mentions around it at the start of the text — from its body. Twts
+// @-mentions around it at the start of the text, with the QuoteIntro and
+// line break of a reply that starts with a quote — from its body. Twts
 // without a subject have no addressing: prefix is empty and body is raw.
 // prefix+body always equals raw.
 func SplitAddressing(raw string) (prefix, body string) {
@@ -108,6 +113,7 @@ func SplitAddressing(raw string) (prefix, body string) {
 		return "", raw
 	}
 	i := end
+scan:
 	for i < len(raw) {
 		switch {
 		case raw[i] == ' ' || raw[i] == '\t':
@@ -115,14 +121,44 @@ func SplitAddressing(raw string) (prefix, body string) {
 		case strings.HasPrefix(raw[i:], "@<"):
 			j := strings.IndexByte(raw[i:], '>')
 			if j < 0 {
-				return raw[:i], raw[i:]
+				break scan
 			}
 			i += j + 1
 		default:
-			return raw[:i], raw[i:]
+			break scan
+		}
+	}
+	if rest, ok := strings.CutPrefix(raw[i:], QuoteIntro); ok {
+		if rest = strings.TrimLeft(rest, " \t"); strings.HasPrefix(rest, string(LineSeparator)) {
+			i = len(raw) - len(rest) + len(string(LineSeparator))
 		}
 	}
 	return raw[:i], raw[i:]
+}
+
+// JoinAddressing puts a reply's addressing (as SplitAddressing or
+// core.ReplyText give it) before its body. A quote only counts at the start
+// of a line, so a body that starts with one goes on the next line, after a
+// QuoteIntro when the addressing ends with a mention. An intro the body no
+// longer needs (its quote was deleted) is dropped.
+func JoinAddressing(prefix, body string) string {
+	if prefix == "" {
+		return body
+	}
+	base := strings.TrimRight(prefix, " \t")
+	if b, ok := strings.CutSuffix(base, string(LineSeparator)); ok {
+		base = strings.TrimRight(strings.TrimSuffix(strings.TrimRight(b, " \t"), QuoteIntro), " \t")
+	}
+	if !strings.HasPrefix(strings.TrimLeft(body, " "), ">") {
+		if base == strings.TrimRight(prefix, " \t") {
+			return prefix + body // as it was
+		}
+		return base + " " + body
+	}
+	if strings.HasSuffix(base, ">") {
+		base += QuoteIntro
+	}
+	return base + string(LineSeparator) + body
 }
 
 // MentionsOf returns the resolvable mentions in raw twt text.

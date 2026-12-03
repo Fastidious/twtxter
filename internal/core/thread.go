@@ -156,12 +156,15 @@ func (th *Thread) Forked() bool {
 }
 
 // ReplyText builds the prefix for a reply: the subject and a mention of the
-// author being replied to (and, for branch replies in someone else's thread,
-// nothing more — keeping replies short is the convention).
+// author being replied to (nothing more: keeping replies short is the
+// convention). A reply in conversation carries the subject of the twt it
+// answers, so it joins that twt's conversation, whether the whole thread or
+// a branch of it; a twt without a subject starts one with its own hash. A
+// branch reply always carries the hash of the twt it answers.
 func ReplyText(ix *Index, to *store.Twt, branch bool) string {
-	subject := ix.RootOf(to)
-	if branch {
-		subject = to.Hash
+	subject := to.Hash
+	if !branch && to.Subject != "" {
+		subject = to.Subject
 	}
 	var b strings.Builder
 	b.WriteString("(#" + subject + ") ")
@@ -181,13 +184,14 @@ const (
 	quoteChars = 120
 )
 
-// ReplyQuote is what a reply in conversation to t starts with: when t isn't
-// the conversation's first twt, its first lines as a "> " quote and a blank
-// line, since the reply itself carries only the conversation's subject and
-// would not otherwise say which twt it answers. It's empty for the first
-// twt, and for a twt with nothing to quote.
+// ReplyQuote is what a reply in conversation to t starts with: when t is
+// itself a reply, its first lines as a "> " quote and a blank line (sending
+// puts the quote on its own line, after twtxt.QuoteIntro), since
+// the reply carries only the conversation's subject and would not otherwise
+// say which twt it answers. It's empty for a twt that starts a conversation
+// (the reply's subject names it), and for a twt with nothing to quote.
 func ReplyQuote(ix *Index, t *store.Twt) string {
-	if ix.RootOf(t) == t.Hash {
+	if t.Subject == "" || t.Subject == t.Hash {
 		return ""
 	}
 	lines := twtxt.QuoteLines(t.Text, quoteLines, quoteChars)

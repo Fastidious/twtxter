@@ -41,6 +41,7 @@ func TestQuoteLines(t *testing.T) {
 		{"no subject keeps a leading mention", "@<bob https://b.example/twtxt.txt> is great", []string{"@<bob https://b.example/twtxt.txt> is great"}},
 		{"bullets", "(#abc) list:\u2028- one\u2028- two", []string{"list:", "- one…"}},
 		{"styles dropped", "(#abc) **so** good", []string{"so good"}},
+		{"a quoting reply quoted", "(#abc) " + movq + ", re:\u2028> earlier words\u2028\u2028Test.", []string{"Test."}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -1205,36 +1205,54 @@ func (a *App) renderStatus() string {
 	return headerLine(leftS, hints, a.width)
 }
 
-// hints are the contextual key hints in the status bar.
+// hints are the contextual key hints in the status bar. When they don't
+// fit in half the width, the least useful go first.
 func (a *App) hints() string {
 	k := a.keys
-	h := func(act Action, desc string) string {
-		return a.st.key.Render(k.First(act)) + " " + a.st.keyDesc.Render(desc)
+	type hint struct {
+		s    string
+		keep int // higher stays longer
+	}
+	h := func(act Action, desc string, keep int) hint {
+		return hint{a.st.key.Render(k.First(act)) + " " + a.st.keyDesc.Render(desc), keep}
 	}
 	// The author's profile, unless it's your own feed or already on screen.
-	var profile []string
+	var profile []hint
 	if f := a.selectedFeed(); f != nil && f.ID != 0 && f.Kind != store.KindOwn &&
 		!(a.view.kind == vFeed && a.view.feedID == f.ID) && k.First(ActProfile) != "" {
-		profile = append(profile, h(ActProfile, "profile"))
+		profile = append(profile, h(ActProfile, "profile", 3))
 	}
-	var hs []string
+	var hs []hint
 	switch a.focus {
 	case paneThread:
-		hs = append(hs, h(ActReply, "reply"), h(ActBranch, "branch"))
+		hs = append(hs, h(ActReply, "reply", 9), h(ActBranch, "branch", 8))
 		hs = append(hs, profile...)
-		hs = append(hs, h(ActOpen, "zoom"), h(ActThreadMode, "tree/flat"))
+		hs = append(hs, h(ActOpen, "zoom", 2), h(ActThreadMode, "tree/flat", 1))
 	case paneSide:
-		hs = append(hs, h(ActOpen, "open"), h(ActNew, "new"))
+		hs = append(hs, h(ActOpen, "open", 9), h(ActNew, "new", 8))
 	default:
-		hs = append(hs, h(ActNew, "new"), h(ActReply, "reply"))
+		hs = append(hs, h(ActNew, "new", 8), h(ActReply, "reply", 9))
 		hs = append(hs, profile...)
-		hs = append(hs, h(ActNextUnread, "next unread"))
+		hs = append(hs, h(ActNextUnread, "next unread", 2))
 	}
-	hs = append(hs, h(ActPalette, "commands"), h(ActHelp, "help"))
-	s := strings.Join(hs, "  ")
+	hs = append(hs, h(ActPalette, "commands", 5), h(ActHelp, "help", 6))
+	join := func() string {
+		ss := make([]string, len(hs))
+		for i, x := range hs {
+			ss[i] = x.s
+		}
+		return strings.Join(ss, "  ")
+	}
+	s := join()
 	for ansi.StringWidth(s) > a.width/2 && len(hs) > 2 {
-		hs = hs[1:]
-		s = strings.Join(hs, "  ")
+		drop := 0
+		for i, x := range hs {
+			if x.keep < hs[drop].keep {
+				drop = i
+			}
+		}
+		hs = append(hs[:drop], hs[drop+1:]...)
+		s = join()
 	}
 	return s + " "
 }

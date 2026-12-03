@@ -313,10 +313,20 @@ func TestRepliesInConversationStayFlat(t *testing.T) {
 		t.Fatal(err)
 	}
 	// "R" on ann's twt: her twt is the subject.
-	if _, err := fx.svc.Post(ctx, ReplyText(ix, ix.Lookup(annHash), true)+"A tangent"); err != nil {
+	tangent, err := fx.svc.Post(ctx, ReplyText(ix, ix.Lookup(annHash), true)+"A tangent")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fx.svc.Post(ctx, ReplyText(ix, ix.Lookup(rootHash), false)+"Good question"); err != nil {
+		t.Fatal(err)
+	}
+	// "r" on a twt in that branch stays in the branch: it carries the
+	// twt's own subject, not the thread's.
+	ix = fx.index()
+	if got := ReplyText(ix, ix.Lookup(tangent.Hash), false); got != "(#"+annHash+") " {
+		t.Errorf("reply prefix in a branch = %q, want ann's twt as the subject", got)
+	}
+	if _, err := fx.svc.Post(ctx, ReplyText(ix, ix.Lookup(tangent.Hash), false)+"More on that"); err != nil {
 		t.Fatal(err)
 	}
 	ix = fx.index()
@@ -326,12 +336,12 @@ func TestRepliesInConversationStayFlat(t *testing.T) {
 		_, body := twtxt.SplitAddressing(n.Twt.Text)
 		got = append(got, fmt.Sprintf("%d %s", n.Depth, body))
 	}
-	want := []string{"1 An answer", "2 A tangent", "1 Thanks ann", "1 Interesting!", "1 Good question"}
+	want := []string{"1 An answer", "2 A tangent", "2 More on that", "1 Thanks ann", "1 Interesting!", "1 Good question"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("thread\n got %q\nwant %q", got, want)
 	}
-	if n := ix.ReplyCount(annHash); n != 1 {
-		t.Errorf("replies under ann's twt = %d, want 1 (the branch)", n)
+	if n := ix.ReplyCount(annHash); n != 2 {
+		t.Errorf("replies under ann's twt = %d, want 2 (the branch)", n)
 	}
 	if p := ix.Parent(ix.Lookup(joeLaterHash)); p == nil || p.Hash != rootHash {
 		t.Errorf("Parent(joe's reply to ann) = %v, want the root", p)

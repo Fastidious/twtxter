@@ -354,9 +354,21 @@ func TestReplyQuotesTheTwt(t *testing.T) {
 	h.dump("reply-quote")
 	final := c.finalText(h.app)
 	prefix := strings.TrimRight(core.ReplyText(h.app.ix, reply, false), " ")
-	want := prefix + "\u2028" + strings.ReplaceAll(strings.TrimSuffix(quote, "\n\n"), "\n", "\u2028") + "\u2028\u2028Agreed"
+	if !strings.HasSuffix(prefix, ">") {
+		t.Fatalf("reply prefix %q doesn't end with a mention", prefix)
+	}
+	want := prefix + ", re:\u2028" + strings.ReplaceAll(strings.TrimSuffix(quote, "\n\n"), "\n", "\u2028") + "\u2028\u2028Agreed"
 	if final != want {
 		t.Errorf("final text\n got %q\nwant %q", final, want)
+	}
+	// Previews show the reply's own words, not the quote or the intro.
+	sent := &store.Twt{ID: -101, Hash: "previewtest", Subject: reply.Subject, Text: final, FeedURL: h.app.cfg.Me.URL}
+	if got := h.app.snippet(sent); got != "Agreed" {
+		t.Errorf("preview of the reply = %q, want %q", got, "Agreed")
+	}
+	quoteOnly := &store.Twt{ID: -102, Hash: "previewtest2", Subject: reply.Subject, Text: prefix + "\u2028> only a quote", FeedURL: h.app.cfg.Me.URL}
+	if got := h.app.snippet(quoteOnly); got != "only a quote" {
+		t.Errorf("preview of a twt that is only a quote = %q, want the quote", got)
 	}
 	doc := twtxt.ParseText(final)
 	quoted := false
@@ -371,6 +383,35 @@ func TestReplyQuotesTheTwt(t *testing.T) {
 	h.app.do(ActBranch)
 	if c := h.app.overlays[len(h.app.overlays)-1].(*composer); c.ta.Value() != "" {
 		t.Errorf("branch box = %q, want it empty", c.ta.Value())
+	}
+}
+
+// When the status bar is short of room, the thread's reply and branch
+// hints outlast the others.
+func TestHintsKeepReply(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	for i := 0; i < 40; i++ {
+		if tw := h.app.selectedTwt(); tw != nil && strings.Contains(tw.Text, "Anyone tried") && tw.Subject == "" {
+			break
+		}
+		h.key("down")
+	}
+	h.key("enter")
+	if h.app.focus != paneThread {
+		t.Fatalf("thread not focused")
+	}
+	for _, w := range []int{160, 120, 90} {
+		h.size(w, 48)
+		hints := ansi.Strip(h.app.hints())
+		for _, want := range []string{"r reply", "R branch"} {
+			if !strings.Contains(hints, want) {
+				t.Errorf("%d wide: hints %q lack %q", w, hints, want)
+			}
+		}
+		if w < 160 && strings.Contains(hints, "tree/flat") {
+			t.Errorf("%d wide: hints %q kept tree/flat over others", w, hints)
+		}
 	}
 }
 

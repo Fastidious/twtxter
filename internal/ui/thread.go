@@ -8,7 +8,6 @@ import (
 
 	"git.mills.io/fastidious/twtxter/internal/core"
 	"git.mills.io/fastidious/twtxter/internal/store"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 const maxIndent = 4 // tree levels before deeper replies collapse into a zoom row
@@ -402,7 +401,7 @@ func (a *App) drawTrow(p *threadPane, i, width int, sel bool) string {
 				if pf := a.ix.Feed(pt); pf != nil {
 					pn = pf.DisplayNick()
 				}
-				q := st.faint.Render("↳ re: ") + a.inlineName(pn, pt.FeedURL, st.author(pt.FeedURL).Faint(true)) + st.faint.Render(" · "+twtxt.PlainText(a.ix.Doc(pt).Tokens, a.ix.NickFor))
+				q := st.faint.Render("↳ re: ") + a.inlineName(pn, pt.FeedURL, st.author(pt.FeedURL).Faint(true)) + st.faint.Render(" · "+a.snippet(pt))
 				lines = append(lines, ansi.Truncate(q, cw, "…"))
 			}
 		}

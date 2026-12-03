@@ -39,12 +39,39 @@ func TestSplitAddressing(t *testing.T) {
 		{"(#abc) plain reply", "(#abc) ", "plain reply"},
 		{"@<joe https://j/t.txt> not a reply", "", "@<joe https://j/t.txt> not a reply"},
 		{"no addressing at all", "", "no addressing at all"},
+		{"(#abc) @<joe https://j/t.txt>, re:\u2028> quoted\u2028\u2028mine", "(#abc) @<joe https://j/t.txt>, re:\u2028", "> quoted\u2028\u2028mine"},
+		{"(#abc) @<joe https://j/t.txt>, re: what you said", "(#abc) @<joe https://j/t.txt>", ", re: what you said"},
 	}
 	for _, c := range cases {
 		p, b := SplitAddressing(c.in)
 		if p != c.prefix || b != c.body || p+b != c.in {
 			t.Errorf("%q: got (%q, %q), want (%q, %q)", c.in, p, b, c.prefix, c.body)
 		}
+	}
+}
+
+func TestJoinAddressing(t *testing.T) {
+	const joe = "(#abc) @<joe https://j/t.txt>"
+	cases := []struct{ prefix, body, want string }{
+		{joe + " ", "hello", joe + " hello"},
+		{joe + " ", "> quoted\n\nmine", joe + ", re:\u2028> quoted\n\nmine"},
+		{"(#abc) ", "> my own words\n\nmore", "(#abc)\u2028> my own words\n\nmore"},
+		// Editing a quoted reply: unchanged, then with the quote deleted.
+		{joe + ", re:\u2028", "> quoted\u2028\u2028mine", joe + ", re:\u2028> quoted\u2028\u2028mine"},
+		{joe + ", re:\u2028", "mine", joe + " mine"},
+		// A reply quoted before the intro existed keeps its form.
+		{joe, "\u2028> quoted\u2028\u2028mine", joe + "\u2028> quoted\u2028\u2028mine"},
+		{"", "> no addressing", "> no addressing"},
+	}
+	for _, c := range cases {
+		if got := JoinAddressing(c.prefix, c.body); got != c.want {
+			t.Errorf("JoinAddressing(%q, %q)\n got %q\nwant %q", c.prefix, c.body, got, c.want)
+		}
+	}
+	// Splitting a quoted reply and joining it again gives it back.
+	raw := joe + ", re:\u2028> quoted\u2028\u2028mine"
+	if p, b := SplitAddressing(raw); JoinAddressing(p, b) != raw {
+		t.Errorf("round trip of %q gave %q", raw, JoinAddressing(p, b))
 	}
 }
 

@@ -15,8 +15,8 @@ type quotePiece struct {
 
 // QuoteLines excerpts raw twt text for quoting at the top of a reply: its
 // first maxLines lines, about maxChars characters in all, cut at a word with
-// "…" where more follows. The addressing (the mentions around the subject)
-// and lines that are themselves quotes are left out. A code block stands in
+// "…" where more follows. The addressing (the mentions around the subject,
+// and a QuoteIntro) and lines that are themselves quotes are left out. A code block stands in
 // as its first line of code, an image as "[image]" or "[image: alt]", so the
 // excerpt reads well in any client. It returns nothing when the twt holds
 // nothing else to quote.
@@ -24,7 +24,7 @@ func QuoteLines(raw string, maxLines, maxChars int) []string {
 	doc := ParseText(raw)
 	toks := doc.Tokens
 	if doc.Subject != nil {
-		for len(toks) > 0 && (toks[0].Kind == KMention || toks[0].Kind == KBreak || toks[0].Kind == KText && strings.TrimSpace(toks[0].Text) == "") {
+		for len(toks) > 0 && (toks[0].Kind == KMention || toks[0].Kind == KBreak || IsAddressingText(toks[0])) {
 			toks = toks[1:]
 		}
 	}
@@ -181,6 +181,16 @@ func QuoteLines(raw string, maxLines, maxChars int) []string {
 		}
 	}
 	return out
+}
+
+// IsAddressingText reports whether a text token can be part of a reply's
+// addressing: blank, or a QuoteIntro.
+func IsAddressingText(t Token) bool {
+	if t.Kind != KText {
+		return false
+	}
+	s := strings.TrimSpace(t.Text)
+	return s == "" || s == strings.TrimSpace(QuoteIntro)
 }
 
 func codePiece(s string) quotePiece {

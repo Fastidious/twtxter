@@ -326,13 +326,7 @@ func (c *composer) editor() tea.Cmd {
 }
 
 func (c *composer) finalText(a *App) string {
-	prefix, body := c.prefix, a.expandMentions(c.ta.Value(), c.mentions)
-	// A quote only counts at the start of a line: right after the
-	// addressing, it would be plain text.
-	if prefix != "" && strings.HasPrefix(strings.TrimLeft(body, " "), ">") {
-		prefix = strings.TrimRight(prefix, " ") + "\n"
-	}
-	return twtxt.SanitizeText(prefix + body)
+	return twtxt.SanitizeText(twtxt.JoinAddressing(c.prefix, a.expandMentions(c.ta.Value(), c.mentions)))
 }
 
 func (c *composer) submit(a *App, confirmed bool) tea.Cmd {
@@ -373,7 +367,7 @@ func (c *composer) View(a *App) string {
 		case composeEdit:
 			title = "Edit twt"
 		}
-		ctx := twtxt.PlainText(a.ix.Doc(c.to).Tokens, a.ix.NickFor)
+		ctx := a.snippet(c.to)
 		who := a.nameHeader(nick, c.to.FeedURL, st.author(c.to.FeedURL), "", inner/2)
 		q := st.faint.Render("▎ ") + who + st.faint.Render(" · "+ansi.Truncate(ctx, max(inner-ansi.StringWidth(who)-6, 8), "…"))
 		parts = append(parts, q)
