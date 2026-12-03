@@ -1150,7 +1150,7 @@ func (a *App) threadTitle() (string, string) {
 		mode = "flat"
 	}
 	right := a.st.muted.Render(fmt.Sprintf("%d %s · %s", p.th.Size, plural(p.th.Size, "twt", "twts"), mode))
-	return "Thread #" + p.root, right
+	return "Thread (#" + p.root + ")", right
 }
 
 func (a *App) renderStatus() string {
