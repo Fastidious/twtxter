@@ -1028,11 +1028,11 @@ func TestComposerEmojiShortcodes(t *testing.T) {
 	typ(long)
 	h.key("enter")
 	typ("Morning :gri")
-	if got := codes(); got != "😀😁😬" {
-		t.Fatalf(":gri suggests %q, want 😀😁😬", got)
+	if got := codes(); got != "😀😁😬😃😄😆😅😺😸" {
+		t.Fatalf(":gri suggests %q, want 😀😁😬 by shortcode, then the other grinning faces", got)
 	}
 	view := h.dump("composer-emoji")
-	for _, want := range []string{":grinning: grinning face", ":grin: beaming face", ":grimacing:"} {
+	for _, want := range []string{":grinning: grinning face", ":grin: beaming face", ":grimacing:", ":smiley: grinning face with big eyes", "1/9"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("suggestions lack %q:\n%s", want, view)
 		}

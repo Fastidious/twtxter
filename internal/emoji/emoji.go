@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 //go:generate go run ../../tools/emojigen -out gemoji.txt
@@ -18,6 +19,29 @@ type Emoji struct {
 	Char  string
 	Name  string
 	Codes []string
+
+	// words is Name in lower case with "_" between its words, the way
+	// shortcodes are written: "flag: Spain" is "flag_spain".
+	words string
+}
+
+// codeWords writes a name the way shortcodes are written: in lower case,
+// with each run of characters other than letters and digits made a "_".
+func codeWords(name string) string {
+	var b strings.Builder
+	gap := false
+	for _, r := range strings.ToLower(name) {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			gap = b.Len() > 0
+			continue
+		}
+		if gap {
+			b.WriteByte('_')
+			gap = false
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // Match is an emoji found by Search, with the shortcode that matched.
@@ -36,7 +60,7 @@ var all = sync.OnceValue(func() []Emoji {
 		if len(f) != 3 {
 			continue
 		}
-		out = append(out, Emoji{Char: f[0], Name: f[1], Codes: strings.Fields(f[2])})
+		out = append(out, Emoji{Char: f[0], Name: f[1], Codes: strings.Fields(f[2]), words: codeWords(f[1])})
 	}
 	return out
 })
@@ -61,18 +85,23 @@ func Lookup(code string) (Emoji, bool) {
 }
 
 // Search returns the emoji with a shortcode that starts with q, or with a
-// word in it that does (":heart" finds :broken_heart:), ignoring case. A
-// shortcode equal to q comes first, then those starting with it, then those
-// with a word starting with it, each in Unicode's order (faces first).
+// word in it that does (":heart" finds :broken_heart:), or with a word of
+// its name that does (":loud" finds 😭 :sob:, the loudly crying face),
+// ignoring case. Words of a name are joined by "_" as in shortcodes
+// (":loudly_cr"). A shortcode equal to q comes first, then those starting
+// with it, then those with a word starting with it, then the matches by
+// name, each in Unicode's order (faces first).
 func Search(q string) []Match {
 	q = strings.ToLower(q)
 	if q == "" {
 		return nil
 	}
+	nq := strings.ReplaceAll(q, "-", "_")
 	const (
 		exact = iota
 		prefix
 		word
+		name
 		none
 	)
 	var ranked [none][]Match
@@ -92,11 +121,18 @@ func Search(q string) []Match {
 				best, code = r, c
 			}
 		}
+		if best == none && (strings.HasPrefix(e.words, nq) || wordPrefix(e.words, nq)) {
+			best, code = name, e.Codes[0]
+		}
 		if best < none {
 			ranked[best] = append(ranked[best], Match{Emoji: e, Code: code})
 		}
 	}
-	return append(append(ranked[exact], ranked[prefix]...), ranked[word]...)
+	var out []Match
+	for _, r := range ranked {
+		out = append(out, r...)
+	}
+	return out
 }
 
 // wordPrefix reports whether a word of code after its first, words being

@@ -18,8 +18,14 @@ func TestSearch(t *testing.T) {
 		t.Fatalf("%d emoji loaded, want gemoji's ~1870", n)
 	}
 	for _, tc := range []struct{ q, want string }{
-		{"gri", "😀😁😬"},
-		{"GRI", "😀😁😬"},
+		// Shortcodes first, then other faces whose names start "grinning".
+		{"gri", "😀😁😬😃😄😆😅😺😸"},
+		{"GRI", "😀😁😬😃😄😆😅😺😸"},
+		{"loud", "🔊📢😭"},    // :loud_sound:, :loudspeaker:, then the loudly crying face
+		{"cry", "😢😿🔮😭"},    // its shortcode is :sob:
+		{"loudly_cr", "😭"}, // words of a name are joined as in shortcodes
+		{"flag_sp", "🇪🇸"},  // "flag: Spain", :es:
+		{"tears", "🥹😂😹"},   // :face_holding_back_tears:, then by name :joy: and :joy_cat:
 		{"tada", "🎉"},
 		{"+1", "👍"},
 		{"rex", "🦖"}, // t-rex, by its second word
@@ -50,6 +56,10 @@ func TestSearch(t *testing.T) {
 	}
 	if firstWord < 0 || !strings.Contains(chars(heart[firstWord:]), "💔") {
 		t.Errorf("Search(heart) lacks :broken_heart: among its word matches: %s", chars(heart))
+	}
+	// A match by name shows the emoji's first shortcode.
+	if sob := Search("loud"); sob[2].Code != "sob" || sob[2].Name != "loudly crying face" {
+		t.Errorf("Search(loud)[2] = %+v, want :sob:, loudly crying face", sob[2])
 	}
 	// Each emoji is listed once, with its best shortcode: 🚗 is :car: and
 	// :red_car:.
