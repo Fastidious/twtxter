@@ -241,7 +241,8 @@ terminal window's or tmux pane's only command.
 | `ui.thread_view` | `"tree"` | or `flat`. `t` switches for the session only; the palette's "Always show threads …" saves the current one here |
 | `ui.mark_read` | `"on-select"` | a twt is read once selected, in the list or the thread (for a conversation, the twt it opens at); or `explicit` (only `u` and `A` change read state) |
 | `ui.soft_limit` | `0` | composer length hint, e.g. `280`; `0` shows a plain count |
-| `ui.mouse`, `ui.relative_time`, `ui.hide_bots` | `true`, `true`, `false` | |
+| `ui.mouse`, `ui.relative_time` | `true`, `true` | |
+| `ui.hide_bots` | `false` | hide twts from bot and RSS-bridge feeds. `B` (or the palette) switches it and saves it here |
 | `ui.sidebar_width`, `ui.thread_ratio` | `26`, `60` | layout: the reading pane's share of the width in percent; the list gets the rest |
 | `ui.preview_lines` | `2` | lines of text previewed per list row (1–3) |
 | `ui.show_domain` | `"always"` | show the feed's domain next to nicks (nicks aren't unique): `always`, `ambiguous` (only when two known feeds share a nick) or `never` |

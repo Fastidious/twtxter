@@ -71,6 +71,13 @@ func SetTheme(path, name string) error {
 	}, func(c *Config) bool { return c.UI.Theme == name })
 }
 
+// SetHideBots updates [ui] hide_bots in place.
+func SetHideBots(path string, hide bool) error {
+	return edit(path, func(lines []string) []string {
+		return setKey(lines, "ui", "hide_bots", strconv.FormatBool(hide))
+	}, func(c *Config) bool { return c.UI.HideBots == hide })
+}
+
 // edit applies change to the file's lines, verifies the result parses and
 // passes ok, then replaces the file atomically.
 func edit(path string, change func([]string) []string, ok func(*Config) bool) error {

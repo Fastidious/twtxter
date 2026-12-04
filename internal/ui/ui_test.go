@@ -1562,6 +1562,37 @@ func TestPickedThemeSticks(t *testing.T) {
 	}
 }
 
+// Hiding or showing bots and bridges with B is saved, so the next start
+// opens the same way.
+func TestToggleBotsSticks(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := config.WriteNew(cfgPath, h.app.cfg.Me, ""); err != nil {
+		t.Fatal(err)
+	}
+	h.app.cfg.Path = cfgPath
+	saved := func() bool {
+		t.Helper()
+		cfg, _, err := config.Load(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.UI.HideBots
+	}
+	h.key("B")
+	if !h.app.cfg.UI.HideBots {
+		t.Fatal("B didn't hide bots")
+	}
+	if !saved() {
+		t.Error("hide_bots not saved after B; want bots still hidden on the next start")
+	}
+	h.key("B")
+	if saved() {
+		t.Error("hide_bots still saved as true after B again; want bots shown on the next start")
+	}
+}
+
 // The publish toast says it's your feed that was published, after a
 // follow as after a post, and a plain publish names no change.
 func TestPublishToasts(t *testing.T) {

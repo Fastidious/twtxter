@@ -178,6 +178,28 @@ func TestSetTheme(t *testing.T) {
 	}
 }
 
+func TestSetHideBots(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(p, []byte(Render(Me{Nick: "me", URL: "https://me.example/twtxt.txt", FeedFile: "/tmp/t.txt"}, "")), 0o644)
+	if err := SetHideBots(p, true); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := Load(p)
+	if err != nil || !cfg.UI.HideBots || cfg.UI.ShowDomain != "always" {
+		t.Fatalf("cfg.UI = %+v, err %v", cfg.UI, err)
+	}
+	b, _ := os.ReadFile(p)
+	if !strings.Contains(string(b), "\nhide_bots = true\n") || strings.Contains(string(b), "hide_bots = false") {
+		t.Errorf("hide_bots line not updated in place:\n%s", b)
+	}
+	if err := SetHideBots(p, false); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _, _ := Load(p); cfg.UI.HideBots {
+		t.Error("hide_bots still true after setting it back to false")
+	}
+}
+
 func TestSetThreadView(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.toml")
 	os.WriteFile(p, []byte(Render(Me{Nick: "me", URL: "https://me.example/twtxt.txt", FeedFile: "/tmp/t.txt"}, "")), 0o644)

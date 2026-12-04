@@ -235,7 +235,14 @@ func (a *App) do(act Action) tea.Cmd {
 		if a.cfg.UI.HideBots {
 			msg = "Hiding bots and bridges"
 		}
-		return tea.Batch(a.reload(), a.toast(toastInfo, msg))
+		// Keep it for next time.
+		kind := toastInfo
+		if a.cfg.Path != "" {
+			if err := config.SetHideBots(a.cfg.Path, a.cfg.UI.HideBots); err != nil {
+				kind, msg = toastErr, msg+" (couldn't save it: "+err.Error()+")"
+			}
+		}
+		return tea.Batch(a.reload(), a.toast(kind, msg))
 	case ActLoadArchive:
 		f := a.selectedFeed()
 		if a.view.kind == vFeed {
