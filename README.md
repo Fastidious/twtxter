@@ -195,8 +195,9 @@ appearance), filtered as you type.
 
 In the composer, `⏎` inserts a line break (stored as U+2028), `ctrl+s` sends,
 `ctrl+e` opens `$VISUAL` (or `$EDITOR`, or `vi`), `@` autocompletes the feeds you follow, `:` and
-the start of a shortcode suggest emoji (`:gri` offers 😀 😁 😬; `tab` or `⏎` picks one), and `esc`
-keeps a new twt as a draft.
+the start of a shortcode suggest emoji (`:gri` offers 😀 😁 😬; `tab` or `⏎` picks one, and a
+whole shortcode like `:tada:` turns into 🎉 as you type its closing colon), and `esc` keeps a new
+twt as a draft.
 
 Rebind anything in the config: the action names are those listed in
 [`internal/ui/keys.go`](internal/ui/keys.go).

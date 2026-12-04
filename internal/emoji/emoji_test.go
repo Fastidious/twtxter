@@ -61,3 +61,16 @@ func TestSearch(t *testing.T) {
 		t.Errorf("an empty or unknown query found emoji")
 	}
 }
+
+func TestLookup(t *testing.T) {
+	for code, want := range map[string]string{"tada": "🎉", "TADA": "🎉", "+1": "👍", "car": "🚗", "red_car": "🚗", "t-rex": "🦖"} {
+		if e, ok := Lookup(code); !ok || e.Char != want {
+			t.Errorf("Lookup(%q) = %q, %v; want %s", code, e.Char, ok, want)
+		}
+	}
+	for _, code := range []string{"", "tad", "nope", ":tada:"} {
+		if e, ok := Lookup(code); ok {
+			t.Errorf("Lookup(%q) = %s, want nothing", code, e.Char)
+		}
+	}
+}

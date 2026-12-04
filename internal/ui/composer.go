@@ -366,8 +366,29 @@ func (c *composer) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	c.ta, cmd = c.ta.Update(msg)
+	if k, ok := msg.(tea.KeyPressMsg); ok && k.Text == ":" {
+		c.closeShortcode()
+	}
 	c.updateSuggestions(a)
 	return false, cmd
+}
+
+// closeShortcode turns a shortcode just closed with a typed ":" into its
+// emoji: ":tada:" becomes 🎉. It takes a shortcode that would open the
+// suggestions and that names an emoji, so "re:x:", "12:30:" and ":nope:"
+// stay as they are.
+func (c *composer) closeShortcode() {
+	w, ok := strings.CutSuffix(c.currentWord(), ":")
+	if !ok {
+		return
+	}
+	q, ok := emojiQuery(w)
+	if !ok {
+		return
+	}
+	if e, ok := emoji.Lookup(q); ok {
+		c.replaceBeforeCursor(utf8.RuneCountInString(q)+2, e.Char)
+	}
 }
 
 func (c *composer) editor() tea.Cmd {

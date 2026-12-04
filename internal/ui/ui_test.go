@@ -1083,6 +1083,28 @@ func TestComposerEmojiShortcodes(t *testing.T) {
 	}
 }
 
+// Typing the colon that closes a known shortcode turns it into its emoji;
+// anything else stays as typed, and so does a pasted shortcode.
+func TestComposerClosesShortcodes(t *testing.T) {
+	h := newHarness(t, media.ProtoHalfBlock)
+	h.size(120, 40)
+	h.app.openComposer(composeNew, nil, "", "")
+	c := h.app.overlays[len(h.app.overlays)-1].(*composer)
+	for _, r := range "Ship it :tada: :TADA:! :nope: re:x: 12:30: nice:+1: (:+1:) :+1" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if got, want := c.ta.Value(), "Ship it 🎉 🎉! :nope: re:x: 12:30: nice:+1: (👍) :+1"; got != want {
+		t.Errorf("the box holds\n%q\nwant\n%q", got, want)
+	}
+	if len(c.emo) == 0 {
+		t.Errorf("no suggestions for the :+1 still being typed")
+	}
+	h.app.Update(tea.PasteMsg{Content: " :tada:"})
+	if got := c.ta.Value(); !strings.HasSuffix(got, ":+1 :tada:") {
+		t.Errorf("a pasted shortcode changed: %q", got)
+	}
+}
+
 func TestEmojiCluster(t *testing.T) {
 	for _, c := range []string{"😀", "👍🏽", "👨‍💻", "👨‍👩‍👧‍👧", "🇦🇺", "🏳️‍🌈", "❤️", "1️⃣", "#️⃣", "⭐", "✅", "☕", "⚡", "🫠", "🀄"} {
 		if !emojiCluster(c) {

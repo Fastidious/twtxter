@@ -44,6 +44,22 @@ var all = sync.OnceValue(func() []Emoji {
 // All returns every emoji, in Unicode's order.
 func All() []Emoji { return all() }
 
+var byCode = sync.OnceValue(func() map[string]Emoji {
+	m := map[string]Emoji{}
+	for _, e := range all() {
+		for _, c := range e.Codes {
+			m[c] = e
+		}
+	}
+	return m
+})
+
+// Lookup returns the emoji whose shortcode is code, ignoring case.
+func Lookup(code string) (Emoji, bool) {
+	e, ok := byCode()[strings.ToLower(code)]
+	return e, ok
+}
+
 // Search returns the emoji with a shortcode that starts with q, or with a
 // word in it that does (":heart" finds :broken_heart:), ignoring case. A
 // shortcode equal to q comes first, then those starting with it, then those
