@@ -989,6 +989,100 @@ func TestStableWidths(t *testing.T) {
 	}
 }
 
+func TestEmojiQuery(t *testing.T) {
+	for w, want := range map[string]string{":gri": "gri", ":+1": "+1", "(:t-re": "t-re", "🎉:tada": "tada", ":GRI": "GRI"} {
+		if q, ok := emojiQuery(w); !ok || q != want {
+			t.Errorf("emojiQuery(%q) = %q, %v; want %q", w, q, ok, want)
+		}
+	}
+	for _, w := range []string{"", ":", ":g", "re:", "12:30", "nice:gri", ":)", ":D", ":-)", ":gri:", "https://x", ":gr!"} {
+		if q, ok := emojiQuery(w); ok {
+			t.Errorf("emojiQuery(%q) = %q, want no shortcode", w, q)
+		}
+	}
+}
+
+// ":gri" in the composer suggests the emoji whose shortcodes start with
+// "gri"; tab or enter puts the one picked in place of the shortcode.
+func TestComposerEmojiShortcodes(t *testing.T) {
+	h := newHarness(t, media.ProtoHalfBlock)
+	h.size(120, 40)
+	h.app.openComposer(composeNew, nil, "", "")
+	c := h.app.overlays[len(h.app.overlays)-1].(*composer)
+	typ := func(s string) {
+		for _, r := range s {
+			h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+	}
+	codes := func() string {
+		var b strings.Builder
+		for _, e := range c.emo {
+			b.WriteString(e.Char)
+		}
+		return b.String()
+	}
+
+	// A first line long enough to wrap, so the cursor has to find its way
+	// back to the second line after the box is rewritten.
+	long := strings.TrimSpace(strings.Repeat("a line that wraps ", 9))
+	typ(long)
+	h.key("enter")
+	typ("Morning :gri")
+	if got := codes(); got != "😀😁😬" {
+		t.Fatalf(":gri suggests %q, want 😀😁😬", got)
+	}
+	view := h.dump("composer-emoji")
+	for _, want := range []string{":grinning: grinning face", ":grin: beaming face", ":grimacing:"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("suggestions lack %q:\n%s", want, view)
+		}
+	}
+	h.key("down", "tab")
+	typ("!")
+	if got, want := c.ta.Value(), long+"\nMorning 😁!"; got != want {
+		t.Errorf("after picking :grin: the box holds\n%q\nwant\n%q", got, want)
+	}
+	if len(c.emo) != 0 {
+		t.Errorf("suggestions still open after picking one")
+	}
+
+	// esc dismisses the suggestions until the shortcode changes, and keeps
+	// the composer open.
+	typ(" :tad")
+	if len(c.emo) == 0 {
+		t.Fatalf("no suggestions for :tad")
+	}
+	h.key("esc")
+	type nudge struct{}
+	h.app.Update(nudge{})
+	if len(h.app.overlays) != 1 || len(c.emo) != 0 {
+		t.Fatalf("esc: %d overlays, %d suggestions; want the composer, without suggestions", len(h.app.overlays), len(c.emo))
+	}
+	typ("a")
+	if got := codes(); !strings.HasPrefix(got, "🎉") {
+		t.Fatalf(":tada suggests %q, want 🎉 first", got)
+	}
+	h.key("enter")
+	if got := c.ta.Value(); !strings.HasSuffix(got, "😁! 🎉") {
+		t.Errorf("enter put %q in the box, want it to end with 😁! 🎉", got)
+	}
+
+	// More emoji than rows: the list scrolls with the selection.
+	typ(" :sm")
+	n := len(c.emo)
+	if n <= composerPreviewRows {
+		t.Fatalf(":sm suggests %d emoji, want more than %d", n, composerPreviewRows)
+	}
+	h.key("up") // wraps to the last
+	view = h.dump("composer-emoji-scrolled")
+	if last := c.emo[n-1]; !strings.Contains(view, ":"+last.Code+":") || !strings.Contains(view, fmt.Sprintf("%d/%d", n, n)) {
+		t.Errorf("the last suggestion :%s: and %d/%d aren't shown:\n%s", last.Code, n, n, view)
+	}
+	if strings.Contains(view, ":"+c.emo[0].Code+":") {
+		t.Errorf("the first suggestion :%s: is still shown with the last selected", c.emo[0].Code)
+	}
+}
+
 func TestEmojiCluster(t *testing.T) {
 	for _, c := range []string{"😀", "👍🏽", "👨‍💻", "👨‍👩‍👧‍👧", "🇦🇺", "🏳️‍🌈", "❤️", "1️⃣", "#️⃣", "⭐", "✅", "☕", "⚡", "🫠", "🀄"} {
 		if !emojiCluster(c) {

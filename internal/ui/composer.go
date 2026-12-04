@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textarea"
@@ -16,12 +18,14 @@ import (
 	"github.com/sahilm/fuzzy"
 
 	"git.mills.io/fastidious/twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/internal/emoji"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/twtxt"
 )
 
 // The composer has a fixed shape so it never jumps while you type: the text
-// area scrolls internally, and @-suggestions borrow the preview's slot.
+// area scrolls internally, and @-mention and :emoji suggestions borrow the
+// preview's slot.
 const (
 	composerTextRows    = 8
 	composerPreviewRows = 4
@@ -42,8 +46,12 @@ type composer struct {
 	ta      textarea.Model
 	width   int
 	sugg    []mentionCand
+	emo     []emoji.Match // emoji for the :shortcode being typed
+	emoQ    string        // the shortcode emo was found for
 	suggSel int
-	confirm bool // edit: waiting for the orphan confirmation
+	suggTop int    // the first emoji shown: the slot scrolls through them
+	hushed  string // the word whose suggestions esc dismissed
+	confirm bool   // edit: waiting for the orphan confirmation
 
 	// prefix is the reply addressing — "(#hash) @<nick url> " — kept out of
 	// the text box and prepended when sending.
@@ -177,9 +185,53 @@ func (c *composer) currentWord() string {
 	return string(r[start:col])
 }
 
+// emojiQuery returns the shortcode being typed at the end of word w: two or
+// more of a-z, 0-9, "_", "+" and "-" after a ":" that starts the word or
+// follows something other than a letter or digit, as in ":gri" or "(:+1".
+// "re:", "12:30", ":)" and ":D" are not.
+func emojiQuery(w string) (string, bool) {
+	i := strings.LastIndexByte(w, ':')
+	if i < 0 || len(w)-i-1 < 2 {
+		return "", false
+	}
+	if prev, _ := utf8.DecodeLastRuneInString(w[:i]); i > 0 && (unicode.IsLetter(prev) || unicode.IsDigit(prev)) {
+		return "", false
+	}
+	q := w[i+1:]
+	for _, r := range q {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '+' || r == '-') {
+			return "", false
+		}
+	}
+	return q, true
+}
+
+// suggCount is how many suggestions there are to pick from.
+func (c *composer) suggCount() int { return len(c.sugg) + len(c.emo) }
+
+// scrollToSel scrolls the emoji suggestions, which can outnumber the rows
+// of the slot, to show the selected one.
+func (c *composer) scrollToSel() {
+	c.suggTop = max(min(c.suggTop, c.suggSel), c.suggSel-composerPreviewRows+1)
+}
+
 func (c *composer) updateSuggestions(a *App) {
-	c.sugg = nil
+	c.sugg, c.emo = nil, nil
 	w := c.currentWord()
+	if c.hushed != "" && w == c.hushed {
+		return
+	}
+	c.hushed = ""
+	if q, ok := emojiQuery(w); ok {
+		if q != c.emoQ {
+			c.emoQ, c.suggSel, c.suggTop = q, 0, 0
+		}
+		c.emo = emoji.Search(q)
+		c.suggSel = min(c.suggSel, max(len(c.emo)-1, 0))
+		c.scrollToSel()
+		return
+	}
+	c.emoQ = ""
 	if !strings.HasPrefix(w, "@") || strings.ContainsAny(w, "<>") {
 		return
 	}
@@ -209,31 +261,48 @@ func (c *composer) updateSuggestions(a *App) {
 	c.suggSel = min(c.suggSel, max(len(cands)-1, 0))
 }
 
-// acceptSuggestion replaces "@prefix" before the cursor with a mention.
+// acceptSuggestion puts the selected suggestion in place of what it
+// completes: a mention for "@prefix", an emoji for ":shortcode".
 func (c *composer) acceptSuggestion() {
+	if len(c.emo) > 0 {
+		e := c.emo[c.suggSel]
+		c.replaceBeforeCursor(utf8.RuneCountInString(c.emoQ)+1, e.Char)
+		c.emo, c.emoQ = nil, ""
+		return
+	}
 	cand := c.sugg[c.suggSel]
-	w := []rune(c.currentWord())
+	ins := "@<" + cand.nick + " " + cand.url + "> "
+	if shortNickRe.MatchString(cand.nick) {
+		if prev, ok := c.mentions[strings.ToLower(cand.nick)]; !ok || prev == cand.url {
+			c.mentions[strings.ToLower(cand.nick)] = cand.url
+			ins = "@" + cand.nick + " "
+		}
+	}
+	c.replaceBeforeCursor(utf8.RuneCountInString(c.currentWord()), ins)
+	c.sugg = nil
+}
+
+// replaceBeforeCursor replaces the n characters before the cursor with ins
+// and leaves the cursor after it.
+func (c *composer) replaceBeforeCursor(n int, ins string) {
 	lines := strings.Split(c.ta.Value(), "\n")
 	row := c.ta.Line()
 	r := []rune(lines[row])
 	col := min(c.ta.Column(), len(r))
-	ins := []rune("@<" + cand.nick + " " + cand.url + "> ")
-	if shortNickRe.MatchString(cand.nick) {
-		if prev, ok := c.mentions[strings.ToLower(cand.nick)]; !ok || prev == cand.url {
-			c.mentions[strings.ToLower(cand.nick)] = cand.url
-			ins = []rune("@" + cand.nick + " ")
+	n = min(n, col)
+	lines[row] = string(r[:col-n]) + ins + string(r[col:])
+	c.ta.SetValue(strings.Join(lines, "\n"))
+	// Back to the cursor's line. CursorDown steps through the rows of a
+	// wrapped line first, so step until the line is reached.
+	c.ta.MoveToBegin()
+	for c.ta.Line() < row {
+		l, cl := c.ta.Line(), c.ta.Column()
+		c.ta.CursorDown()
+		if c.ta.Line() == l && c.ta.Column() == cl {
+			break
 		}
 	}
-	newLine := string(r[:col-len(w)]) + string(ins) + string(r[col:])
-	lines[row] = newLine
-	c.ta.SetValue(strings.Join(lines, "\n"))
-	// Restore the cursor after the inserted mention.
-	c.ta.MoveToBegin()
-	for i := 0; i < row; i++ {
-		c.ta.CursorDown()
-	}
-	c.ta.SetCursorColumn(col - len(w) + len(ins))
-	c.sugg = nil
+	c.ta.SetCursorColumn(col - n + utf8.RuneCountInString(ins))
 }
 
 func (c *composer) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
@@ -255,19 +324,22 @@ func (c *composer) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 				return false, nil
 			}
 		}
-		if len(c.sugg) > 0 {
+		if n := c.suggCount(); n > 0 {
 			switch m.String() {
 			case "up":
-				c.suggSel = (c.suggSel - 1 + len(c.sugg)) % len(c.sugg)
+				c.suggSel = (c.suggSel - 1 + n) % n
+				c.scrollToSel()
 				return false, nil
 			case "down":
-				c.suggSel = (c.suggSel + 1) % len(c.sugg)
+				c.suggSel = (c.suggSel + 1) % n
+				c.scrollToSel()
 				return false, nil
 			case "tab", "enter":
 				c.acceptSuggestion()
 				return false, nil
 			case "esc":
-				c.sugg = nil
+				c.sugg, c.emo, c.emoQ = nil, nil, ""
+				c.hushed = c.currentWord()
 				return false, nil
 			}
 		}
@@ -384,11 +456,27 @@ func (c *composer) View(a *App) string {
 	}
 	parts = append(parts, c.ta.View())
 
-	// A fixed-height slot below the text area shows either the @-mention
-	// suggestions or the live preview, so the box never changes size.
+	// A fixed-height slot below the text area shows either the @-mention or
+	// :emoji suggestions or the live preview, so the box never changes size.
 	text := c.finalText(a)
 	var slot []string
 	switch {
+	case len(c.emo) > 0:
+		rule := strings.Repeat("┄", inner)
+		if n := len(c.emo); n > composerPreviewRows {
+			pos := fmt.Sprintf(" %d/%d", c.suggSel+1, n)
+			rule = strings.Repeat("┄", max(inner-ansi.StringWidth(pos), 0)) + pos
+		}
+		parts = append(parts, st.faint.Render(rule))
+		for i := c.suggTop; i < min(c.suggTop+composerPreviewRows, len(c.emo)); i++ {
+			e := c.emo[i]
+			pad := strings.Repeat(" ", max(3-ansi.StringWidth(e.Char), 1))
+			code, mark := st.muted.Render(":"+e.Code+":"), "  "
+			if i == c.suggSel {
+				code, mark = st.text.Bold(true).Render(":"+e.Code+":"), st.accent.Render("› ")
+			}
+			slot = append(slot, ansi.Truncate(mark+e.Char+pad+code+" "+st.faint.Render(e.Name), inner, "…"))
+		}
 	case len(c.sugg) > 0:
 		parts = append(parts, st.faint.Render(strings.Repeat("┄", inner)))
 		for i, s := range c.sugg {

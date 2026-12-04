@@ -194,7 +194,8 @@ appearance), filtered as you type.
 | | | | | `ctrl+z` | hide, keep syncing in the background |
 
 In the composer, `⏎` inserts a line break (stored as U+2028), `ctrl+s` sends,
-`ctrl+e` opens `$VISUAL` (or `$EDITOR`, or `vi`), `@` autocompletes the feeds you follow, and `esc`
+`ctrl+e` opens `$VISUAL` (or `$EDITOR`, or `vi`), `@` autocompletes the feeds you follow, `:` and
+the start of a shortcode suggest emoji (`:gri` offers 😀 😁 😬; `tab` or `⏎` picks one), and `esc`
 keeps a new twt as a draft.
 
 Rebind anything in the config: the action names are those listed in
@@ -346,6 +347,7 @@ The code is organised by layer:
 | `internal/fetch` | fetching over HTTP(S) (conditional), Gemini (with certificate pinning) and Gopher |
 | `internal/core` | sync, the in-memory index, threads, discovery and publishing |
 | `internal/media` | terminal probing and image rendering |
+| `internal/emoji` | emoji shortcodes, from GitHub's [gemoji](https://github.com/github/gemoji) (`go generate ./internal/emoji` refreshes them) |
 | `internal/ui` | Bubble Tea models |
 
 ### Releasing
@@ -376,4 +378,6 @@ them.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The emoji shortcodes come from GitHub's
+gemoji, also MIT: its notice is in
+[internal/emoji/gemoji.txt](internal/emoji/gemoji.txt).
