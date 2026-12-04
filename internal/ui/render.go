@@ -87,6 +87,56 @@ type run struct {
 	styled bool // a space rendered with style (e.g. inside an underlined link)
 }
 
+// paint renders text in a style. Emoji in italic text, a quote's or
+// _emphasis_, stay upright: emoji fonts have no italic face, so terminals
+// that make one up by slanting the glyph would tilt them. The emoji keep
+// every other attribute of the style (color, bold, strike, link).
+func paint(s string, style lipgloss.Style) string {
+	if !style.GetItalic() {
+		return style.Render(s)
+	}
+	var b strings.Builder
+	seg, upright := 0, false // start of the text not yet written, and whether it is emoji
+	flush := func(end int) {
+		if end > seg {
+			st := style
+			if upright {
+				st = style.Italic(false)
+			}
+			b.WriteString(st.Render(s[seg:end]))
+		}
+		seg = end
+	}
+	for i := 0; i < len(s); {
+		cl, _ := ansi.FirstGraphemeCluster(s[i:], ansi.GraphemeWidth)
+		if e := emojiCluster(cl); e != upright {
+			flush(i)
+			upright = e
+		}
+		i += max(len(cl), 1)
+	}
+	flush(len(s))
+	return b.String()
+}
+
+// emojiCluster reports whether a grapheme cluster is an emoji: one asking
+// for emoji presentation (❤️) or a keycap (1️⃣), a pictograph from the
+// emoji blocks (😀, 👍🏽, 👨‍💻, flags), or one of the older symbols shown
+// as emoji, which are two cells wide (⭐, ✅, ☕). Symbols shown as text
+// unless asked otherwise (❤, ©) are not.
+func emojiCluster(c string) bool {
+	r, _ := utf8.DecodeRuneInString(c)
+	switch {
+	case strings.ContainsAny(c, "️⃣"):
+		return true
+	case r >= 0x1F000 && r <= 0x1FAFF:
+		return true
+	case r >= 0x2300 && r <= 0x2BFF:
+		return ansi.StringWidth(c) == 2
+	}
+	return false
+}
+
 // para is a paragraph: runs wrapped together, with prefixes for the first
 // and continuation lines (quotes, bullets).
 type para struct {
@@ -223,7 +273,7 @@ func (a *App) renderDoc(doc *twtxt.Doc, o bodyOpts) bodyResult {
 			}
 			r := run{text: "@" + name, style: styleFor(tk, style)}
 			if tk.URL != "" && a.showHandle(name, tk.URL, true) {
-				r = run{text: styleFor(tk, style).Render("@"+name) + st.faint.Render("@"+a.handle(name, tk.URL))}
+				r = run{text: paint("@"+name, styleFor(tk, style)) + st.faint.Render("@"+a.handle(name, tk.URL))}
 			}
 			cur.runs = append(cur.runs, r)
 		case twtxt.KHashtag:
@@ -240,7 +290,7 @@ func (a *App) renderDoc(doc *twtxt.Doc, o bodyOpts) bodyResult {
 			for i, w := range words {
 				r := run{text: w, style: styleFor(tk, st.link).Hyperlink(tk.URL)}
 				if i == len(words)-1 {
-					r.text = r.style.Render(w) + ref
+					r.text = paint(w, r.style) + ref
 					r.style = lipgloss.Style{}
 				}
 				cur.runs = append(cur.runs, r)
@@ -330,7 +380,7 @@ func wrapRuns(p *para, width int) []string {
 			}
 			continue
 		}
-		rendered := r.style.Render(r.text)
+		rendered := paint(r.text, r.style)
 		rw := ansi.StringWidth(rendered)
 		sp := 0
 		if pendingSpace {

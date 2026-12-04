@@ -989,6 +989,61 @@ func TestStableWidths(t *testing.T) {
 	}
 }
 
+func TestEmojiCluster(t *testing.T) {
+	for _, c := range []string{"😀", "👍🏽", "👨‍💻", "👨‍👩‍👧‍👧", "🇦🇺", "🏳️‍🌈", "❤️", "1️⃣", "#️⃣", "⭐", "✅", "☕", "⚡", "🫠", "🀄"} {
+		if !emojiCluster(c) {
+			t.Errorf("%q is not taken for an emoji", c)
+		}
+	}
+	for _, c := range []string{"", "a", "é", "漢", "〒", "©", "™", "→", "❤", "☀", "▎", "…", "1"} {
+		if emojiCluster(c) {
+			t.Errorf("%q is taken for an emoji", c)
+		}
+	}
+}
+
+// Emoji in italic text, a quote's or _emphasis_, are drawn upright, in the
+// same color, and stay in their word.
+func TestItalicKeepsEmojiUpright(t *testing.T) {
+	italic := lipgloss.NewStyle().Foreground(lipgloss.Color("#888888")).Italic(true)
+	upright := italic.Italic(false)
+	if got, want := paint("nice👍🏽🎉!", italic), italic.Render("nice")+upright.Render("👍🏽🎉")+italic.Render("!"); got != want {
+		t.Errorf("paint = %q, want %q", got, want)
+	}
+	if got, want := paint("plain", italic), italic.Render("plain"); got != want {
+		t.Errorf("paint without emoji = %q, want %q", got, want)
+	}
+	if got, want := paint("🎉", upright), upright.Render("🎉"); got != want {
+		t.Errorf("paint in upright text = %q, want %q", got, want)
+	}
+
+	h := newHarness(t, media.ProtoHalfBlock)
+	st := h.app.st
+	doc := twtxt.ParseText("> so good 👍🏽 work🎉!  _hot 🔥_ take ⭐")
+	lines := h.app.renderDoc(&doc, bodyOpts{width: 80}).lines
+	if len(lines) != 3 {
+		t.Fatalf("rendered %d lines, want 3: %q", len(lines), lines)
+	}
+	if got, want := ansi.Strip(lines[0]), "▎ so good 👍🏽 work🎉!"; got != want {
+		t.Errorf("quote line reads %q, want %q", got, want)
+	}
+	for _, want := range []string{
+		st.quote.Render("good"),
+		st.quote.Italic(false).Render("👍🏽"),
+		st.quote.Render("work") + st.quote.Italic(false).Render("🎉") + st.quote.Render("!"),
+	} {
+		if !strings.Contains(lines[0], want) {
+			t.Errorf("quote line lacks %q: %q", want, lines[0])
+		}
+	}
+	em := st.text.Italic(true)
+	for _, want := range []string{em.Render("hot"), em.Italic(false).Render("🔥"), st.text.Render("⭐")} {
+		if !strings.Contains(lines[2], want) {
+			t.Errorf("emphasis line lacks %q: %q", want, lines[2])
+		}
+	}
+}
+
 func TestFrameFitsRendererWithoutUnicodeCore(t *testing.T) {
 	h := newHarness(t, media.ProtoHalfBlock)
 	h.size(120, 40)
