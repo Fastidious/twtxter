@@ -11,7 +11,7 @@ import (
 
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/theme"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // The command palette lists what you can do right now, grouped by task.

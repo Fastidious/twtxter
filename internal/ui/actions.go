@@ -15,7 +15,7 @@ import (
 	"git.mills.io/fastidious/twtxter/internal/fetch"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/theme"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 func (a *App) onKey(msg tea.KeyPressMsg) tea.Cmd {

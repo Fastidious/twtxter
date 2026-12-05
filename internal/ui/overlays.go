@@ -12,7 +12,7 @@ import (
 
 	"git.mills.io/fastidious/twtxter/internal/media"
 	"git.mills.io/fastidious/twtxter/internal/theme"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // overlay is a modal layer on top of the panes.

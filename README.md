@@ -344,12 +344,12 @@ The code is organised by layer:
 
 | Package | Role |
 |---|---|
-| `internal/twtxt` | the spec: parsing, hashing, metadata, the text tokenizer, the line-preserving feed writer, archive rotation and User-Agents (no I/O) |
+| `twtxt` | the spec: parsing, hashing, metadata, the text tokenizer, the line-preserving feed writer, archive rotation and User-Agents (no I/O) |
 | `internal/store` | SQLite (pure Go) with FTS5 |
 | `internal/fetch` | fetching over HTTP(S) (conditional), Gemini (with certificate pinning) and Gopher |
 | `internal/core` | sync, the in-memory index, threads, discovery and publishing |
 | `internal/media` | terminal probing and image rendering |
-| `internal/emoji` | emoji shortcodes, from GitHub's [gemoji](https://github.com/github/gemoji) (`go generate ./internal/emoji` refreshes them) |
+| `emoji` | emoji shortcodes, from GitHub's [gemoji](https://github.com/github/gemoji) (`go generate ./emoji` refreshes them) |
 | `internal/ui` | Bubble Tea models |
 
 ### Releasing
@@ -382,4 +382,4 @@ them.
 
 MIT. See [LICENSE](LICENSE). The emoji shortcodes come from GitHub's
 gemoji, also MIT: its notice is in
-[internal/emoji/gemoji.txt](internal/emoji/gemoji.txt).
+[emoji/gemoji.txt](emoji/gemoji.txt).

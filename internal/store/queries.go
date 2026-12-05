@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 const twtCols = `t.id, t.feed_id, t.hash, t.hash_version, t.created, t.ts_raw, t.text, t.subject, t.present, t.archived, t.first_seen,

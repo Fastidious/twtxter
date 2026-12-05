@@ -10,7 +10,7 @@ import (
 
 	"git.mills.io/fastidious/twtxter/internal/core"
 	"git.mills.io/fastidious/twtxter/internal/store"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // importedMsg is a list of feeds read to follow.

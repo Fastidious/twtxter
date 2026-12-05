@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"git.mills.io/fastidious/twtxter/internal/store"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 func nickIndex(feeds ...*store.Feed) *Index {
@@ -66,6 +66,13 @@ func TestSameNickIgnoresCopies(t *testing.T) {
 	}
 	if got := ix.SameNick("gabe", "https://pod.example/user/gabe/twtxt.txt"); len(got) != 1 || got[0] != gabe {
 		t.Errorf("SameNick from the pod feed = %v, want the followed feed once", got)
+	}
+	// The followed feed stands in for its copies; a different feed with the
+	// nick stands for itself.
+	for i, want := range []bool{true, false, true, false, true} {
+		if f := ix.Feeds[int64(i+1)]; ix.IsMain(f) != want {
+			t.Errorf("IsMain(%s) = %v, want %v", f.URL, !want, want)
+		}
 	}
 	// A URL only metadata names resolves to the followed feed.
 	ix = nickIndex(&store.Feed{URL: eric, Nick: "eric", Kind: store.KindFollow, Meta: urlsMeta(ericHTTP, eric)})

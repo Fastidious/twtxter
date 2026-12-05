@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"git.mills.io/fastidious/twtxter/internal/store"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // Node is a twt in a conversation tree. Twt is nil for a missing twt that

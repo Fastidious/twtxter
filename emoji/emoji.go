@@ -9,7 +9,7 @@ import (
 	"unicode"
 )
 
-//go:generate go run ../../tools/emojigen -out gemoji.txt
+//go:generate go run ../tools/emojigen -out gemoji.txt
 
 //go:embed gemoji.txt
 var data string

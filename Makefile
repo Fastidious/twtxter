@@ -52,8 +52,8 @@ cover: ## Run the tests and open a coverage report
 	$(GO) tool cover -html=$(BIN)/coverage.out
 
 fuzz: ## Fuzz the twt text and feed parsers (FUZZTIME=30s each)
-	$(GO) test ./internal/twtxt -run '^$$' -fuzz '^FuzzParseText$$' -fuzztime $(FUZZTIME)
-	$(GO) test ./internal/twtxt -run '^$$' -fuzz '^FuzzParseFeed$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./twtxt -run '^$$' -fuzz '^FuzzParseText$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./twtxt -run '^$$' -fuzz '^FuzzParseFeed$$' -fuzztime $(FUZZTIME)
 
 perf: ## Performance check: 500 feeds / 50k twts
 	TWTXTER_PERF=1 $(GO) test ./internal/ui -run TestPerformance -v

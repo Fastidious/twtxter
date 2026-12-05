@@ -17,7 +17,7 @@ import (
 	"git.mills.io/fastidious/twtxter/internal/core"
 	"git.mills.io/fastidious/twtxter/internal/fetch"
 	"git.mills.io/fastidious/twtxter/internal/theme"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // First-run setup, and restoring a missing feed file.

@@ -11,7 +11,7 @@ import (
 	"git.mills.io/fastidious/twtxter/internal/fetch"
 	"git.mills.io/fastidious/twtxter/internal/fetch/fetchtest"
 	"git.mills.io/fastidious/twtxter/internal/store"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // Feeds on Gemini and Gopher are followed, synced and threaded like any

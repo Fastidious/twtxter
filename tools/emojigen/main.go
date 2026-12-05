@@ -1,7 +1,7 @@
-// Command emojigen writes internal/emoji/gemoji.txt, the emoji shortcodes
+// Command emojigen writes emoji/gemoji.txt, the emoji shortcodes
 // the composer completes, from GitHub's gemoji database:
 //
-//	go generate ./internal/emoji
+//	go generate ./emoji
 //
 // It downloads db/emoji.json at a pinned gemoji tag, or reads it from -in.
 // Each line of the output is an emoji, its name and its shortcodes, tab

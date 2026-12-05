@@ -17,13 +17,13 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"git.mills.io/fastidious/twtxter/fixtures"
 	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
-	"git.mills.io/fastidious/twtxter/internal/fixtures"
 	"git.mills.io/fastidious/twtxter/internal/media"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/theme"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 type harness struct {
@@ -493,6 +493,37 @@ func TestComposerHasFixedHeight(t *testing.T) {
 		t.Errorf("suggestions should be showing")
 	}
 	h.dump("composer-fixed")
+}
+
+// A followed feed also peeked under another of its URLs (https for http)
+// is one person: @-autocomplete offers it once.
+func TestMentionSuggestionsSkipCopies(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	followed := h.fx.URL("prologic")
+	cp, err := h.svc.Store.UpsertFeed(strings.Replace(followed, "http://", "https://", 1), store.KindPeek, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta twtxt.Metadata
+	meta.Add("nick", "prologic")
+	meta.Add("url", followed)
+	if _, err := h.svc.Store.ApplyFeed(context.Background(), cp.ID, meta, followed, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	ix, err := h.svc.BuildIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.Update(indexMsg{ix: ix})
+	h.app.openComposer(composeNew, nil, "", "")
+	c := h.app.overlays[len(h.app.overlays)-1].(*composer)
+	for _, r := range "@prol" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if len(c.sugg) != 1 || c.sugg[0].url != followed {
+		t.Errorf("suggestions for @prol = %v, want only the followed feed", c.sugg)
+	}
 }
 
 func TestComposerTextUsesThemeColor(t *testing.T) {

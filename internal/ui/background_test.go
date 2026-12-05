@@ -14,7 +14,7 @@ import (
 
 	"git.mills.io/fastidious/twtxter/internal/background"
 	"git.mills.io/fastidious/twtxter/internal/media"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 func ctrlZ() tea.KeyPressMsg { return tea.KeyPressMsg{Code: 'z', Mod: tea.ModCtrl} }

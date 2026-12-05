@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"git.mills.io/fastidious/twtxter/internal/store"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // One feed can be known by several URLs: http and https, a raw mirror on a
@@ -106,6 +106,16 @@ func (ix *Index) indexFeeds(feeds []*store.Feed) {
 			ix.byNick[key] = append(ix.byNick[key], id)
 		}
 	}
+}
+
+// IsMain reports whether f stands in for its identity: of the feeds known
+// by a shared URL (http and https, a mirror), your own, then a followed one,
+// then the first peeked. Lists of people show only main feeds, so one feed
+// fetched under two of its URLs appears once.
+func (ix *Index) IsMain(f *store.Feed) bool {
+	u := twtxt.NormalizeFeedURL(f.URL)
+	g, ok := ix.group[u]
+	return !ok || ix.groupURL[g] == u
 }
 
 // declaredBy maps each URL that a followed feed (or your own) is known by

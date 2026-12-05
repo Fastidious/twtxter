@@ -17,10 +17,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 
+	"git.mills.io/fastidious/twtxter/emoji"
 	"git.mills.io/fastidious/twtxter/internal/core"
-	"git.mills.io/fastidious/twtxter/internal/emoji"
 	"git.mills.io/fastidious/twtxter/internal/store"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // The composer has a fixed shape so it never jumps while you type: the text
@@ -238,7 +238,7 @@ func (c *composer) updateSuggestions(a *App) {
 	q := strings.TrimPrefix(w, "@")
 	var cands []mentionCand
 	for _, f := range a.ix.Feeds {
-		if f.Kind == store.KindFollow || f.Kind == store.KindPeek && f.MetaNick != "" {
+		if (f.Kind == store.KindFollow || f.Kind == store.KindPeek && f.MetaNick != "") && a.ix.IsMain(f) {
 			cands = append(cands, mentionCand{f.DisplayNick(), f.URL})
 		}
 	}

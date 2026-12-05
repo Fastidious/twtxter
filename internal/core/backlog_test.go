@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // A followed feed's first fetch brings its history, not news: only recent

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // Archiving your feed (the Archive Feeds extension) takes two steps, so that

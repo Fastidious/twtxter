@@ -15,8 +15,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"git.mills.io/fastidious/twtxter/fixtures"
 	"git.mills.io/fastidious/twtxter/internal/config"
-	"git.mills.io/fastidious/twtxter/internal/fixtures"
 )
 
 func main() {

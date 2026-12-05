@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"git.mills.io/fastidious/twtxter/internal/fetch"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // PublishedState says what was found at a feed's public URL.

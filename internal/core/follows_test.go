@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // The twtxt client's configuration, as its documentation shows it.

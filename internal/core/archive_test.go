@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"git.mills.io/fastidious/twtxter/internal/fetch"
-	"git.mills.io/fastidious/twtxter/internal/twtxt"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // A post past archive.max_twts writes the archive but leaves the feed
