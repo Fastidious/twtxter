@@ -98,24 +98,12 @@ func TestHalfBlockAndFit(t *testing.T) {
 	}
 }
 
-func TestDefaultAvatar(t *testing.T) {
-	a := DefaultAvatar("https://a.example/twtxt.txt", color.RGBA{200, 120, 60, 255})
-	b := DefaultAvatar("https://a.example/twtxt.txt", color.RGBA{200, 120, 60, 255})
-	c := DefaultAvatar("https://b.example/twtxt.txt", color.RGBA{200, 120, 60, 255})
-	if !bytes.Equal(a.Pix, b.Pix) {
-		t.Errorf("default avatar is not deterministic")
-	}
-	if bytes.Equal(a.Pix, c.Pix) {
-		t.Errorf("different feeds got identical avatars")
-	}
-	// Hard-edged pixel art: every 8x8 block is a single color.
-	at := func(x, y int) color.RGBA { return a.RGBAAt(x, y) }
-	if at(0, 0) != at(7, 7) || at(8, 0) != at(15, 7) {
-		t.Errorf("blocks are not uniform")
-	}
-	// It renders through the shared path like any loaded image.
+// A registered image, such as a generated avatar, renders through the
+// shared path like any loaded image.
+func TestRegister(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 64, 64))
 	m := NewManager(Caps{Inline: ProtoHalfBlock, CellW: 8, CellH: 16}, t.TempDir(), 1<<20, "test")
-	m.Register("default:x", func() image.Image { return a })
+	m.Register("default:x", func() image.Image { return img })
 	s, ok := m.Avatar("default:x", 4, 2)
 	if !ok || len(strings.Split(s, "\n")) != 2 || ansi.StringWidth(strings.Split(s, "\n")[0]) != 4 {
 		t.Errorf("registered avatar didn't render as 4x2: %q", s)

@@ -187,7 +187,7 @@ func New(o Options) *App {
 		out:           os.Stdout,
 	}
 	a.media = media.NewManager(o.Caps, o.Paths.CacheDir+"/media", o.Config.Images.MaxBytes, o.Service.AnonymousUA())
-	a.media.Fetcher = o.Service.Fetcher // images on Gemini and Gopher
+	a.media.Cache.Fetcher = o.Service.Fetcher // images on Gemini and Gopher
 	a.applyTheme()
 	if v := o.Service.Store.Get("session_end"); v != "" {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {

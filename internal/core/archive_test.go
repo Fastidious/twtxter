@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"git.mills.io/fastidious/twtxter/internal/fetch"
+	"git.mills.io/fastidious/twtxter/fetch"
 	"git.mills.io/fastidious/twtxter/twtxt"
 )
 

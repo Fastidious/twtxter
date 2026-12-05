@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"git.mills.io/fastidious/twtxter/internal/fetch"
-	"git.mills.io/fastidious/twtxter/internal/fetch/fetchtest"
+	"git.mills.io/fastidious/twtxter/fetch"
+	"git.mills.io/fastidious/twtxter/fetch/fetchtest"
 )
 
 const publishedFeed = "# nick = alice\n# follow = bob https://bob.example/twtxt.txt\n\n2026-01-01T00:00:00Z\thello\n2026-01-02T00:00:00Z\tworld\n"

@@ -1,12 +1,24 @@
-package media
+// Package avatar draws the avatar of a feed without one, and derives the
+// number a feed's colors come from, so that twtxter and the programs built
+// on it give a feed the same color and the same picture.
+package avatar
 
 import (
 	"hash/fnv"
 	"image"
 	"image/color"
+	"strings"
 
 	"github.com/lucasb-eyer/go-colorful"
 )
+
+// Seed is the number a feed's color comes from: the 32-bit FNV-1a hash of
+// its URL, lowercased and without a trailing slash.
+func Seed(url string) uint32 {
+	h := fnv.New32a()
+	h.Write([]byte(strings.ToLower(strings.TrimSuffix(url, "/"))))
+	return h.Sum32()
+}
 
 // silhouette is an 8x8 "no photo" figure: a head and shoulders.
 var silhouette = [8]string{
@@ -64,15 +76,4 @@ func DefaultAvatar(seed string, base color.Color) *image.RGBA {
 		}
 	}
 	return img
-}
-
-// Register makes img available under key as if it had been loaded, so it
-// renders through the same path (half-blocks or Kitty) as fetched images.
-func (m *Manager) Register(key string, img func() image.Image) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if e, ok := m.entries[key]; ok && e.state == stateOK {
-		return
-	}
-	m.entries[key] = &entry{state: stateOK, img: img(), renders: map[[3]int]string{}}
 }

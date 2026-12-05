@@ -13,9 +13,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"git.mills.io/fastidious/twtxter/fetch"
 	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
-	"git.mills.io/fastidious/twtxter/internal/fetch"
 	"git.mills.io/fastidious/twtxter/internal/theme"
 	"git.mills.io/fastidious/twtxter/twtxt"
 )

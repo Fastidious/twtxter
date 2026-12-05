@@ -3,7 +3,6 @@ package theme
 
 import (
 	"fmt"
-	"hash/fnv"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/lucasb-eyer/go-colorful"
 	"github.com/pelletier/go-toml/v2"
+
+	"git.mills.io/fastidious/twtxter/avatar"
 )
 
 // Palette is a set of semantic colors for one appearance (dark or light).
@@ -252,9 +253,7 @@ func apply(p *Palette, m map[string]any) error {
 
 // Author returns the stable color for a feed URL.
 func (p *Palette) Author(url string) color.Color {
-	h := fnv.New32a()
-	h.Write([]byte(strings.ToLower(strings.TrimSuffix(url, "/"))))
-	n := h.Sum32()
+	n := avatar.Seed(url)
 	if len(p.Authors) > 0 {
 		return p.Authors[n%uint32(len(p.Authors))]
 	}

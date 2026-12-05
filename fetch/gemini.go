@@ -161,7 +161,7 @@ func (f *Fetcher) geminiDo(ctx context.Context, u *url.URL) (*geminiResponse, er
 		port = geminiPort
 	}
 	d := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: f.timeout()},
+		NetDialer: f.dialer(),
 		Config: &tls.Config{
 			ServerName: host,
 			MinVersion: tls.VersionTLS12,

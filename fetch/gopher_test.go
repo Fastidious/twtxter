@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"git.mills.io/fastidious/twtxter/internal/fetch/fetchtest"
+	"git.mills.io/fastidious/twtxter/fetch/fetchtest"
 )
 
 func TestGopher(t *testing.T) {

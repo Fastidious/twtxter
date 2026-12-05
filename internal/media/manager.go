@@ -1,28 +1,15 @@
 package media
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
-	"io"
-	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	_ "golang.org/x/image/webp"
-
-	"git.mills.io/fastidious/twtxter/internal/fetch"
+	"git.mills.io/fastidious/twtxter/imagecache"
 )
 
 // LoadedMsg is sent when an image finished loading (or failed).
@@ -53,14 +40,9 @@ type kittyKey struct {
 // Manager loads, caches and renders images.
 type Manager struct {
 	Caps Caps
-	// Fetcher loads images from Gemini and Gopher; without one, only
-	// http(s) images load.
-	Fetcher *fetch.Fetcher
-
-	dir      string
-	client   *http.Client
-	maxBytes int64
-	ua       string
+	// Cache fetches the images and keeps them on disk. Images on Gemini
+	// and Gopher load once its Fetcher is set.
+	Cache *imagecache.Cache
 
 	mu      sync.Mutex
 	entries map[string]*entry
@@ -73,16 +55,13 @@ type Manager struct {
 // NewManager creates a Manager caching files under dir.
 func NewManager(caps Caps, dir string, maxBytes int64, userAgent string) *Manager {
 	return &Manager{
-		Caps:     caps,
-		dir:      dir,
-		client:   &http.Client{Timeout: 20 * time.Second},
-		maxBytes: maxBytes,
-		ua:       userAgent,
-		entries:  map[string]*entry{},
-		kitty:    map[kittyKey]uint32{},
-		want:     map[kittyKey]bool{},
-		wake:     make(chan struct{}, 1),
-		nextID:   0x7a0001, // arbitrary non-zero base, distinct from other apps
+		Caps:    caps,
+		Cache:   imagecache.New(dir, maxBytes, userAgent),
+		entries: map[string]*entry{},
+		kitty:   map[kittyKey]uint32{},
+		want:    map[kittyKey]bool{},
+		wake:    make(chan struct{}, 1),
+		nextID:  0x7a0001, // arbitrary non-zero base, distinct from other apps
 	}
 }
 
@@ -135,139 +114,15 @@ func (m *Manager) Load(url string) func() LoadedMsg {
 	}
 }
 
-func (m *Manager) cachePath(url string) string {
-	sum := sha256.Sum256([]byte(url)) // the #fragment (cache buster) is part of the key
-	return filepath.Join(m.dir, hex.EncodeToString(sum[:16]))
-}
-
-// Images are used from the disk cache as they are for cacheFresh. After
-// that the server is asked again, conditionally where it can answer "not
-// modified", so a changed avatar shows up within a day even at the same
-// URL. When the server can't be reached the cached copy is used.
-const cacheFresh = 24 * time.Hour
-
-// validators identify the cached copy of an image to its server.
-type validators struct {
-	ETag, LastModified string
-}
-
 func (m *Manager) fetch(url string) (image.Image, error) {
-	path := m.cachePath(url)
-	var cached []byte
-	var have validators
-	if st, err := os.Stat(path); err == nil {
-		if b, err := os.ReadFile(path); err == nil {
-			cached = b
-			if time.Since(st.ModTime()) < cacheFresh {
-				if img, err := decodeImage(b); err == nil {
-					return img, nil
-				}
-				cached = nil
-			}
-			if v, err := os.ReadFile(path + ".v"); err == nil {
-				have.ETag, have.LastModified, _ = strings.Cut(string(v), "\n")
-			}
-		}
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	b, got, notModified, err := m.download(ctx, url, have)
-	if notModified || (err != nil && cached != nil) {
-		img, derr := decodeImage(cached)
-		if derr != nil {
-			if err == nil {
-				err = derr
-			}
-			return nil, err
-		}
-		if notModified {
-			now := time.Now()
-			_ = os.Chtimes(path, now, now)
-		}
-		return img, nil
-	}
+	b, err := m.Cache.Get(ctx, url)
 	if err != nil {
 		return nil, err
 	}
-	img, err := decodeImage(b)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(m.dir, 0o755); err == nil {
-		_ = os.WriteFile(path, b, 0o644)
-		if got != (validators{}) {
-			_ = os.WriteFile(path+".v", []byte(got.ETag+"\n"+got.LastModified), 0o644)
-		} else {
-			_ = os.Remove(path + ".v")
-		}
-	}
-	return img, nil
-}
-
-// decodeImage decodes b, keeping at most 1024px on the long side to bound
-// memory.
-func decodeImage(b []byte) (image.Image, error) {
-	img, _, err := image.Decode(bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-	if bd := img.Bounds(); bd.Dx() > 1024 || bd.Dy() > 1024 {
-		w, h := bd.Dx(), bd.Dy()
-		if w > h {
-			h, w = h*1024/w, 1024
-		} else {
-			w, h = w*1024/h, 1024
-		}
-		img = resize(img, max(1, w), max(1, h))
-	}
-	return img, nil
-}
-
-// download reads an image, up to maxBytes. With validators from a cached
-// copy it asks conditionally, and notModified reports that the copy is
-// still current.
-func (m *Manager) download(ctx context.Context, url string, have validators) (b []byte, got validators, notModified bool, err error) {
-	if m.Fetcher != nil && (strings.HasPrefix(url, "gemini://") || strings.HasPrefix(url, "gopher://")) {
-		res := m.Fetcher.Fetch(ctx, fetch.Request{URL: url, MaxBytes: m.maxBytes, ETag: have.ETag})
-		if errors.Is(res.Err, fetch.ErrTooLarge) {
-			return nil, got, false, errors.New("image too large")
-		}
-		return res.Body, validators{ETag: res.ETag}, res.NotModified, res.Err
-	}
-	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		return nil, got, false, errors.New("unsupported image URL")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, got, false, err
-	}
-	req.Header.Set("User-Agent", m.ua)
-	if have.ETag != "" {
-		req.Header.Set("If-None-Match", have.ETag)
-	}
-	if have.LastModified != "" {
-		req.Header.Set("If-Modified-Since", have.LastModified)
-	}
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return nil, got, false, err
-	}
-	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusNotModified && (have.ETag != "" || have.LastModified != ""):
-		return nil, have, true, nil
-	case resp.StatusCode != http.StatusOK:
-		return nil, got, false, fmt.Errorf("HTTP %s", resp.Status)
-	}
-	b, err = io.ReadAll(io.LimitReader(resp.Body, m.maxBytes+1))
-	if err != nil {
-		return nil, got, false, err
-	}
-	if int64(len(b)) > m.maxBytes {
-		return nil, got, false, errors.New("image too large")
-	}
-	got = validators{ETag: resp.Header.Get("ETag"), LastModified: resp.Header.Get("Last-Modified")}
-	return b, got, false, nil
+	// At most 1024px on the long side, to bound memory.
+	return imagecache.Decode(b, 1024)
 }
 
 // Kinds of renders.
@@ -416,3 +271,14 @@ func (m *Manager) Overlay(url string, maxCols, maxRows int) (raw string, text st
 func base64Len(n int) int { return base64.StdEncoding.EncodedLen(n) }
 
 func encodeBase64(dst, src []byte) { base64.StdEncoding.Encode(dst, src) }
+
+// Register makes img available under key as if it had been loaded, so it
+// renders through the same path (half-blocks or Kitty) as fetched images.
+func (m *Manager) Register(key string, img func() image.Image) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e, ok := m.entries[key]; ok && e.state == stateOK {
+		return
+	}
+	m.entries[key] = &entry{state: stateOK, img: img(), renders: map[[3]int]string{}}
+}

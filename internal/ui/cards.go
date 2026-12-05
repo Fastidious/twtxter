@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"git.mills.io/fastidious/twtxter/avatar"
 	"git.mills.io/fastidious/twtxter/internal/media"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/twtxt"
@@ -43,7 +44,7 @@ func (a *App) avatar(feedURL string, f *store.Feed, cols, rows int) string {
 	}
 	key := fmt.Sprintf("default:%s:%t:%s", a.theme.Name, a.dark, twtxt.NormalizeFeedURL(feedURL))
 	c := a.st.p.Author(feedURL)
-	a.media.Register(key, func() image.Image { return media.DefaultAvatar(twtxt.NormalizeFeedURL(feedURL), c) })
+	a.media.Register(key, func() image.Image { return avatar.DefaultAvatar(twtxt.NormalizeFeedURL(feedURL), c) })
 	s, _ := a.media.Avatar(key, cols, rows)
 	return s
 }

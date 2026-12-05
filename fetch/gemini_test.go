@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"git.mills.io/fastidious/twtxter/internal/fetch/fetchtest"
+	"git.mills.io/fastidious/twtxter/fetch/fetchtest"
 )
 
 const feedBody = "# nick = cap\n2026-01-01T00:00:00Z\thello from a capsule\n"

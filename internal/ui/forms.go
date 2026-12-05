@@ -13,9 +13,9 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"git.mills.io/fastidious/twtxter/fetch"
 	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
-	"git.mills.io/fastidious/twtxter/internal/fetch"
 )
 
 // field is one form field: a single-line input, a multi-line area, or a

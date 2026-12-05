@@ -346,8 +346,10 @@ The code is organised by layer:
 |---|---|
 | `twtxt` | the spec: parsing, hashing, metadata, the text tokenizer, the line-preserving feed writer, archive rotation and User-Agents (no I/O) |
 | `internal/store` | SQLite (pure Go) with FTS5 |
-| `internal/fetch` | fetching over HTTP(S) (conditional), Gemini (with certificate pinning) and Gopher |
+| `fetch` | fetching over HTTP(S) (conditional), Gemini (with certificate pinning) and Gopher; `fetch/fetchtest` runs Gemini and Gopher servers for tests |
 | `internal/core` | sync, the in-memory index, threads, discovery and publishing |
+| `imagecache` | fetching images into a disk cache that revalidates daily, and decoding them within a 40-megapixel limit |
+| `avatar` | the pixel-art avatar of a feed without one, and the seed of every author color |
 | `internal/media` | terminal probing and image rendering |
 | `emoji` | emoji shortcodes, from GitHub's [gemoji](https://github.com/github/gemoji) (`go generate ./emoji` refreshes them) |
 | `internal/ui` | Bubble Tea models |

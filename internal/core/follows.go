@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"git.mills.io/fastidious/twtxter/fetch"
 	"git.mills.io/fastidious/twtxter/internal/config"
-	"git.mills.io/fastidious/twtxter/internal/fetch"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/twtxt"
 )

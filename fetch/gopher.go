@@ -28,8 +28,7 @@ func (f *Fetcher) fetchGopher(ctx context.Context, req Request, u *url.URL) (res
 	if port == "" {
 		port = gopherPort
 	}
-	d := &net.Dialer{Timeout: f.timeout()}
-	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), port))
+	conn, err := f.dialer().DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), port))
 	if err != nil {
 		res.Err = err
 		return res

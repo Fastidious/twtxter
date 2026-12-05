@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -51,6 +52,11 @@ type Fetcher struct {
 	Timeout time.Duration
 	// Pins remembers the certificate each Gemini server presented first.
 	Pins PinStore
+	// NetDialer, when set, makes the Gemini and Gopher connections, which
+	// don't go through Client. A program that must keep away from some
+	// addresses checks them in its Control, as it does in the dialer of
+	// Client's transport. A zero Timeout becomes the Fetcher's.
+	NetDialer *net.Dialer
 }
 
 // New returns a Fetcher with the given per-request timeout and size cap.
@@ -180,6 +186,19 @@ func (f *Fetcher) timeout() time.Duration {
 		return f.Client.Timeout
 	}
 	return 30 * time.Second
+}
+
+// dialer makes Gemini and Gopher connections: NetDialer's settings, with
+// the Fetcher's timeout when it sets none.
+func (f *Fetcher) dialer() *net.Dialer {
+	if f.NetDialer == nil {
+		return &net.Dialer{Timeout: f.timeout()}
+	}
+	d := *f.NetDialer
+	if d.Timeout == 0 {
+		d.Timeout = f.timeout()
+	}
+	return &d
 }
 
 // readBody reads r to the end, failing with ErrTooLarge past limit bytes.

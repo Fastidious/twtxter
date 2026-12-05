@@ -2,11 +2,16 @@ package fetch
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"git.mills.io/fastidious/twtxter/fetch/fetchtest"
 )
 
 func TestFetch(t *testing.T) {
@@ -72,5 +77,36 @@ func TestFetch(t *testing.T) {
 func TestBackoff(t *testing.T) {
 	if Backoff(10*time.Minute, 0) != 10*time.Minute || Backoff(10*time.Minute, 2) != 40*time.Minute || Backoff(time.Hour, 20) != 24*time.Hour {
 		t.Errorf("backoff wrong")
+	}
+}
+
+// Gemini and Gopher connect through NetDialer, so a program that refuses
+// some addresses refuses them there too.
+func TestNetDialer(t *testing.T) {
+	refused := errors.New("refused")
+	var dialed []string
+	f := New(5*time.Second, 1<<20)
+	f.NetDialer = &net.Dialer{Control: func(network, address string, _ syscall.RawConn) error {
+		dialed = append(dialed, address)
+		return refused
+	}}
+	gem := fetchtest.NewGemini(t, func(string) (int, string, string) { return 20, "text/plain", feedBody })
+	goph := fetchtest.NewGopher(t, func(string) string { return feedBody })
+	for _, u := range []string{gem.URL + "/twtxt.txt", goph.URL + "/0/twtxt.txt"} {
+		if r := f.Fetch(context.Background(), Request{URL: u}); !errors.Is(r.Err, refused) {
+			t.Errorf("%s: err = %v, want the dialer's refusal", u, r.Err)
+		}
+	}
+	if len(dialed) != 2 {
+		t.Errorf("dialed %v, want both servers", dialed)
+	}
+	if f.NetDialer.Timeout != 0 {
+		t.Errorf("the Fetcher changed the dialer it was given")
+	}
+
+	// Without a refusal the same dialer connects.
+	f.NetDialer = &net.Dialer{}
+	if r := f.Fetch(context.Background(), Request{URL: goph.URL + "/0/twtxt.txt"}); r.Err != nil || string(r.Body) != feedBody {
+		t.Errorf("gopher through NetDialer: %+v", r)
 	}
 }
