@@ -61,11 +61,73 @@ func (p *threadPane) show(ix *core.Index, t *store.Twt) {
 		p.root = root
 		p.zoom = nil
 		p.folded = map[string]bool{}
-		p.offset = 0
+		p.cursor, p.offset = 0, 0
 	}
 	p.focus = t.Hash
+	p.land(ix, t.Hash)
+}
+
+// land rebuilds the pane with the cursor on the twt hash. A twt in a folded
+// branch, past the depth limit or outside the zoomed branch has no row, so
+// land reveals it first.
+func (p *threadPane) land(ix *core.Index, hash string) {
 	p.rebuild(ix)
-	p.cursorTo(t.Hash)
+	if p.root == "" || p.cursorTo(hash) || !p.reveal(hash) {
+		return
+	}
+	p.rebuild(ix)
+	p.cursorTo(hash)
+}
+
+// reveal changes the folds and zooms so that the twt hash gets a row: it
+// zooms out of branches the twt isn't in, unfolds the replies leading to
+// it, then zooms in at the depth limit the way the "deeper replies" rows
+// do. It reports whether it changed anything.
+func (p *threadPane) reveal(hash string) bool {
+	n := p.th.Find(hash)
+	if n == nil {
+		return false
+	}
+	on := map[string]bool{}
+	for a := n; a != nil; a = a.Parent {
+		on[a.Hash] = true
+	}
+	k := 0
+	for k < len(p.zoom) && on[p.zoom[k]] {
+		k++
+	}
+	changed := k < len(p.zoom)
+	p.zoom = p.zoom[:k]
+	if !p.flat {
+		base := p.th.Root
+		if k > 0 {
+			base = p.th.Find(p.zoom[k-1])
+		}
+		var path []*core.Node // from base down to n's parent
+		for a := n.Parent; a != nil && a.Depth >= base.Depth; a = a.Parent {
+			path = append([]*core.Node{a}, path...)
+		}
+		for _, a := range path {
+			if p.folded[a.Hash] {
+				delete(p.folded, a.Hash)
+				changed = true
+			}
+		}
+		for _, a := range path {
+			if n.Depth-base.Depth <= maxIndent {
+				break
+			}
+			if a.Depth-base.Depth == maxIndent {
+				p.zoom = append(p.zoom, a.Hash)
+				base = a
+				changed = true
+			}
+		}
+	}
+	if changed {
+		p.offset = 0
+	}
+	return changed
 }
 
 func (p *threadPane) displayRoot() string {
@@ -174,13 +236,15 @@ func less(a, b *core.Node) bool {
 	return a.Twt.Created.Before(b.Twt.Created)
 }
 
-func (p *threadPane) cursorTo(hash string) {
+// cursorTo puts the cursor on the twt hash and reports whether it has a row.
+func (p *threadPane) cursorTo(hash string) bool {
 	for i, r := range p.rows {
 		if (r.kind == rowTwt || r.kind == rowMissing) && r.node.Hash == hash {
 			p.cursor = i
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func (p *threadPane) selected() *trow {

@@ -934,6 +934,110 @@ func TestGroupedMarksRead(t *testing.T) {
 	}
 }
 
+// A twt picked in the list gets the thread pane's highlight and cursor even
+// when it sits past the depth limit, in a folded branch or outside the
+// branch the pane is zoomed into.
+func TestThreadRevealsPickedTwt(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	p := h.app.thread
+	pick := func(text string) *store.Twt {
+		t.Helper()
+		h.app.focus = paneList
+		idx := -1
+		for i, it := range h.app.list.items {
+			if ti, ok := it.(twtItem); ok && strings.Contains(ti.t.Text, text) {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			t.Fatalf("no twt %q in the timeline", text)
+		}
+		for i := 0; h.app.list.cursor != idx; i++ {
+			if i > len(h.app.list.items) {
+				t.Fatalf("never reached %q", text)
+			}
+			if h.app.list.cursor < idx {
+				h.key("down")
+			} else {
+				h.key("up")
+			}
+		}
+		return h.app.list.items[idx].(twtItem).t
+	}
+	landed := func(what string, tw *store.Twt) {
+		t.Helper()
+		if got := p.selectedTwt(); got == nil || got.Hash != tw.Hash {
+			on := "no twt"
+			if got != nil {
+				on = "#" + got.Hash
+			}
+			t.Fatalf("%s: thread cursor on %s, want #%s", what, on, tw.Hash)
+		}
+		marked := false
+		for _, l := range strings.Split(ansi.Strip(h.app.renderThread(p, 100, 40, false)), "\n") {
+			if strings.HasPrefix(l, "┃") && strings.Contains(l, tw.Nick) {
+				marked = true
+			}
+		}
+		if !marked {
+			t.Errorf("%s: #%s isn't highlighted in the thread pane", what, tw.Hash)
+		}
+	}
+
+	// Past the depth limit: the pane zooms in as the "deeper replies" row
+	// would, and moving into the pane keeps the cursor on the twt.
+	deep := pick("Deep threads are fun")
+	if n := ix(h).ThreadFor(deep).Find(deep.Hash); n == nil || n.Depth <= maxIndent {
+		t.Fatalf("fixture twt should sit past the depth limit of %d", maxIndent)
+	}
+	landed("deep reply", deep)
+	if len(p.zoom) != 1 {
+		t.Errorf("zoom = %v, want one level", p.zoom)
+	}
+	h.key("enter")
+	if h.app.focus != paneThread || p.selectedTwt() != deep {
+		t.Fatal("enter should open the thread at the deep reply")
+	}
+
+	// In a folded branch: picking the twt unfolds it.
+	h.key("esc") // zoom out
+	h.key("up", "up", "up", "-")
+	folded := p.selectedTwt()
+	if folded == nil || !p.folded[folded.Hash] {
+		t.Fatalf("- should fold the replies to %v", folded)
+	}
+	inside := pick("Latest master")
+	if p.th.Find(inside.Hash).Parent.Parent.Hash != folded.Hash {
+		t.Fatalf("fixture twt should reply to a reply to #%s", folded.Hash)
+	}
+	landed("folded reply", inside)
+	if p.folded[folded.Hash] || len(p.zoom) != 0 {
+		t.Errorf("folded = %v, zoom = %v; want the branch unfolded, unzoomed", p.folded, p.zoom)
+	}
+
+	// Outside the zoomed branch: the pane zooms out.
+	other := pick("I'm the other xuu")
+	h.key("enter", "enter")
+	if len(p.zoom) != 1 || p.zoom[0] != other.Hash {
+		t.Fatalf("enter should zoom into #%s, zoom = %v", other.Hash, p.zoom)
+	}
+	h.key("left")
+	landed("reply in another branch", pick("Yes! jenny already supports it"))
+	if len(p.zoom) != 0 {
+		t.Errorf("zoom = %v, want none", p.zoom)
+	}
+
+	// Picked in the flat view, which has no depth limit, the twt stays
+	// under the cursor when the tree comes back.
+	h.key("t")
+	pick("Deep threads are fun")
+	landed("flat view", deep)
+	h.key("t")
+	landed("back to the tree", deep)
+}
+
 func ix(h *harness) *core.Index { return h.app.ix }
 
 var newCount = regexp.MustCompile(`\d+ new\b`)

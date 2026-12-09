@@ -152,9 +152,12 @@ func (a *App) do(act Action) tea.Cmd {
 			"Threads will show "+how+" from now on", "Threads already show "+how)
 	case ActThreadMode:
 		a.thread.flat = !a.thread.flat
-		a.thread.rebuild(a.ix)
 		if t := a.thread.focus; t != "" {
-			a.thread.cursorTo(t)
+			// Flat shows every depth; back in the tree the twt can be
+			// past the depth limit.
+			a.thread.land(a.ix, t)
+		} else {
+			a.thread.rebuild(a.ix)
 		}
 	case ActMaximize:
 		a.maximized = !a.maximized
