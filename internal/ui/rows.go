@@ -23,17 +23,13 @@ func (a *App) rowAvatarW(width int) int {
 
 // snippet is the plain-text preview of a twt. Replies start with the
 // conventional @-mention of whoever they answer, which the row header
-// already shows ("re nick"), so leading mentions are dropped, and so are
+// already shows ("re nick"), so their addressing is dropped, and so are
 // quoted lines, which are someone else's words: the preview shows the
 // twt's own, unless it holds nothing else.
 func (a *App) snippet(t *store.Twt) string {
 	toks := a.ix.Doc(t).Tokens
 	if t.Subject != "" {
-		i := 0
-		for i < len(toks) && (toks[i].Kind == twtxt.KMention || twtxt.IsAddressingText(toks[i])) {
-			i++
-		}
-		if i < len(toks) {
+		if i := twtxt.LeadingAddressing(toks); i < len(toks) {
 			toks = toks[i:]
 		}
 	}

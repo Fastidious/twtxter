@@ -40,7 +40,15 @@ func TestSplitAddressing(t *testing.T) {
 		{"@<joe https://j/t.txt> not a reply", "", "@<joe https://j/t.txt> not a reply"},
 		{"no addressing at all", "", "no addressing at all"},
 		{"(#abc) @<joe https://j/t.txt>, re:\u2028> quoted\u2028\u2028mine", "(#abc) @<joe https://j/t.txt>, re:\u2028", "> quoted\u2028\u2028mine"},
-		{"(#abc) @<joe https://j/t.txt>, re: what you said", "(#abc) @<joe https://j/t.txt>", ", re: what you said"},
+		// A mention written onto what follows it is the body's first word.
+		{"(#abc) @<joe https://j/t.txt>, re: what you said", "(#abc) ", "@<joe https://j/t.txt>, re: what you said"},
+		{"(#abc) @<joe https://j/t.txt>, can you check?", "(#abc) ", "@<joe https://j/t.txt>, can you check?"},
+		{"(#abc) @<joe https://j/t.txt>: look", "(#abc) ", "@<joe https://j/t.txt>: look"},
+		{"(#abc) @<joe https://j/t.txt>'s feed", "(#abc) ", "@<joe https://j/t.txt>'s feed"},
+		{"(#abc) @<ann https://a/t.txt> @<joe https://j/t.txt>, you too", "(#abc) @<ann https://a/t.txt> ", "@<joe https://j/t.txt>, you too"},
+		{"(#abc) @<joe https://j/t.txt>", "(#abc) @<joe https://j/t.txt>", ""},
+		{"(#abc) @<joe https://j/t.txt>\u2028> quoted", "(#abc) @<joe https://j/t.txt>", "\u2028> quoted"},
+		{"(#abc) @<joe https://j/t.txt> can you check?", "(#abc) @<joe https://j/t.txt> ", "can you check?"},
 	}
 	for _, c := range cases {
 		p, b := SplitAddressing(c.in)
@@ -72,6 +80,52 @@ func TestJoinAddressing(t *testing.T) {
 	raw := joe + ", re:\u2028> quoted\u2028\u2028mine"
 	if p, b := SplitAddressing(raw); JoinAddressing(p, b) != raw {
 		t.Errorf("round trip of %q gave %q", raw, JoinAddressing(p, b))
+	}
+}
+
+func TestSplitEdit(t *testing.T) {
+	const joe = "@<joe https://j/t.txt>"
+	cases := []struct{ in, subject, body string }{
+		{"(#abc) " + joe + " hello there", "(#abc)", joe + " hello there"},
+		{"(#abc) " + joe + ", can you check?", "(#abc)", joe + ", can you check?"},
+		{"(#abc) plain reply", "(#abc)", "plain reply"},
+		{"(#abc) " + joe + ", re:\u2028> quoted\u2028\u2028mine", "(#abc)", joe + "\u2028> quoted\u2028\u2028mine"},
+		{"(#abc)\u2028> my own words\u2028\u2028more", "(#abc)", "> my own words\u2028\u2028more"},
+		{"(#abc) " + joe + "\u2028> quoted", "(#abc)", joe + "\u2028> quoted"},
+		{joe + " not a reply", "", joe + " not a reply"},
+	}
+	for _, c := range cases {
+		s, b := SplitEdit(c.in)
+		if s != c.subject || b != c.body {
+			t.Errorf("SplitEdit(%q) = (%q, %q), want (%q, %q)", c.in, s, b, c.subject, c.body)
+		}
+		// Saved unchanged, a twt comes back as it was, but for the form of
+		// a quoting reply written before QuoteIntro, which gains it.
+		want := c.in
+		if c.in == "(#abc) "+joe+"\u2028> quoted" {
+			want = "(#abc) " + joe + QuoteIntro + "\u2028> quoted"
+		}
+		if got := JoinEdit(s, b); got != want {
+			t.Errorf("JoinEdit(SplitEdit(%q)) = %q, want %q", c.in, got, want)
+		}
+	}
+}
+
+func TestJoinEdit(t *testing.T) {
+	const joe = "@<joe https://j/t.txt>"
+	cases := []struct{ subject, body, want string }{
+		// The box's text as typed: newlines, before SanitizeText.
+		{"(#abc)", joe + "\n> quoted\n\nmine", "(#abc) " + joe + ", re:\u2028> quoted\n\nmine"},
+		{"(#abc)", "> mine\n\nmore", "(#abc)\u2028> mine\n\nmore"},
+		{"(#abc)", "hello", "(#abc) hello"},
+		{"(#abc)", joe + " hello", "(#abc) " + joe + " hello"},
+		{"(#abc)", "Hey " + joe + ", hello", "(#abc) Hey " + joe + ", hello"},
+		{"", "no subject", "no subject"},
+	}
+	for _, c := range cases {
+		if got := JoinEdit(c.subject, c.body); got != c.want {
+			t.Errorf("JoinEdit(%q, %q)\n got %q\nwant %q", c.subject, c.body, got, c.want)
+		}
 	}
 }
 

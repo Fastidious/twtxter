@@ -2,6 +2,7 @@ package twtxt
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -15,8 +16,8 @@ type quotePiece struct {
 
 // QuoteLines excerpts raw twt text for quoting at the top of a reply: its
 // first maxLines lines, about maxChars characters in all, cut at a word with
-// "…" where more follows. The addressing (the mentions around the subject,
-// and a QuoteIntro) and lines that are themselves quotes are left out. A code block stands in
+// "…" where more follows. The addressing (see LeadingAddressing) and lines
+// that are themselves quotes are left out. A code block stands in
 // as its first line of code, an image as "[image]" or "[image: alt]", so the
 // excerpt reads well in any client. It returns nothing when the twt holds
 // nothing else to quote.
@@ -24,9 +25,7 @@ func QuoteLines(raw string, maxLines, maxChars int) []string {
 	doc := ParseText(raw)
 	toks := doc.Tokens
 	if doc.Subject != nil {
-		for len(toks) > 0 && (toks[0].Kind == KMention || toks[0].Kind == KBreak || IsAddressingText(toks[0])) {
-			toks = toks[1:]
-		}
+		toks = toks[LeadingAddressing(toks):]
 	}
 
 	var lines [][]quotePiece
@@ -181,6 +180,47 @@ func QuoteLines(raw string, maxLines, maxChars int) []string {
 		}
 	}
 	return out
+}
+
+// LeadingAddressing counts the tokens a reply's text starts with, its
+// subject taken out, that address it, as SplitAddressing finds them: the
+// mentions, the space and line breaks around them, and a QuoteIntro. A
+// mention written onto what follows it, as in "@<prologic …>, can you…",
+// is the body's first word.
+func LeadingAddressing(toks []Token) int {
+	i := 0
+	for ; i < len(toks); i++ {
+		t := toks[i]
+		if t.Kind == KMention {
+			if !standsAlone(toks, i) {
+				break
+			}
+			continue
+		}
+		if t.Kind != KBreak && !IsAddressingText(t) {
+			break
+		}
+	}
+	return i
+}
+
+// standsAlone reports whether the mention at toks[i] is followed by
+// nothing, a space or line break, or a QuoteIntro and its line break.
+func standsAlone(toks []Token, i int) bool {
+	if i+1 == len(toks) {
+		return true
+	}
+	switch next := toks[i+1]; {
+	case next.Kind == KBreak:
+		return true
+	case next.Kind != KText:
+		return false
+	case strings.TrimRight(next.Text, " \t") == QuoteIntro:
+		return i+2 < len(toks) && toks[i+2].Kind == KBreak
+	default:
+		r, _ := utf8.DecodeRuneInString(next.Text)
+		return unicode.IsSpace(r)
+	}
 }
 
 // IsAddressingText reports whether a text token can be part of a reply's

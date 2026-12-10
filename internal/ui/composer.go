@@ -54,7 +54,8 @@ type composer struct {
 	confirm bool   // edit: waiting for the orphan confirmation
 
 	// prefix is the reply addressing — "(#hash) @<nick url> " — kept out of
-	// the text box and prepended when sending.
+	// the text box and prepended when sending. An edit's is the subject
+	// alone (see twtxt.SplitEdit): its box shows the mentions.
 	prefix string
 	// quote is the quote of the twt replied to that the box started with
 	// (see core.ReplyQuote): a reply that is still only that is empty.
@@ -88,7 +89,7 @@ func (a *App) newTwtText() string {
 }
 
 // openComposer opens the composer with body in the text box. prefix (the
-// reply addressing) is hidden and prepended on send.
+// reply addressing, or an edit's subject) is hidden and prepended on send.
 func (a *App) openComposer(mode composeMode, to *store.Twt, body, prefix string) tea.Cmd {
 	c := &composer{mode: mode, to: to, prefix: prefix, mentions: map[string]string{}}
 	text := c.shortenMentions(body)
@@ -419,7 +420,12 @@ func (c *composer) editor() tea.Cmd {
 }
 
 func (c *composer) finalText(a *App) string {
-	return twtxt.SanitizeText(twtxt.JoinAddressing(c.prefix, a.expandMentions(c.ta.Value(), c.mentions)))
+	text := a.expandMentions(c.ta.Value(), c.mentions)
+	if c.mode == composeEdit {
+		// The box shows all but the subject: a reply's mentions too.
+		return twtxt.SanitizeText(twtxt.JoinEdit(c.prefix, text))
+	}
+	return twtxt.SanitizeText(twtxt.JoinAddressing(c.prefix, text))
 }
 
 func (c *composer) submit(a *App, confirmed bool) tea.Cmd {

@@ -76,8 +76,8 @@ func (a *App) do(act Action) tea.Cmd {
 		if t == nil || !a.ix.IsOwn(t) {
 			return a.toast(toastInfo, "You can only edit your own twts")
 		}
-		prefix, body := twtxt.SplitAddressing(t.Text)
-		return a.openComposer(composeEdit, t, strings.ReplaceAll(body, "\u2028", "\n"), prefix)
+		subject, body := twtxt.SplitEdit(t.Text)
+		return a.openComposer(composeEdit, t, strings.ReplaceAll(body, "\u2028", "\n"), subject)
 	case ActDelete:
 		t := a.selectedTwt()
 		if t == nil || !a.ix.IsOwn(t) {

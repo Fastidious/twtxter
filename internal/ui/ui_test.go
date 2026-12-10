@@ -302,7 +302,7 @@ func TestReplyComposerHidesAddressing(t *testing.T) {
 	}
 	h.key("esc")
 
-	// Editing an own reply hides its addressing and shows short mentions.
+	// Editing an own reply hides its subject and shows its mentions short.
 	var mine *store.Twt
 	for _, tw := range h.app.ix.All {
 		if tw.FeedKind == store.KindOwn && tw.Subject != "" {
@@ -312,11 +312,11 @@ func TestReplyComposerHidesAddressing(t *testing.T) {
 	if mine == nil {
 		t.Fatal("own reply not found")
 	}
-	prefix, body := twtxt.SplitAddressing(mine.Text)
-	h.app.openComposer(composeEdit, mine, body, prefix)
+	subject, body := twtxt.SplitEdit(mine.Text)
+	h.app.openComposer(composeEdit, mine, strings.ReplaceAll(body, "\u2028", "\n"), subject)
 	c = h.app.overlays[len(h.app.overlays)-1].(*composer)
 	if strings.Contains(c.ta.Value(), "(#") || strings.Contains(c.ta.Value(), "@<") {
-		t.Errorf("edit box shows addressing: %q", c.ta.Value())
+		t.Errorf("edit box shows the subject or a long mention: %q", c.ta.Value())
 	}
 	if got := c.finalText(h.app); got != mine.Text {
 		t.Errorf("unchanged edit must round-trip\n got %q\nwant %q", got, mine.Text)

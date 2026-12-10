@@ -107,6 +107,10 @@ const QuoteIntro = ", re:"
 // line break of a reply that starts with a quote — from its body. Twts
 // without a subject have no addressing: prefix is empty and body is raw.
 // prefix+body always equals raw.
+//
+// A mention written onto what follows it, as in "@<prologic …>, can you…",
+// is the body's first word, not addressing: only one that space, the end
+// of the text or a QuoteIntro and its line break follows counts.
 func SplitAddressing(raw string) (prefix, body string) {
 	_, _, end, ok := findSubject(raw)
 	if !ok {
@@ -120,7 +124,7 @@ scan:
 			i++
 		case strings.HasPrefix(raw[i:], "@<"):
 			j := strings.IndexByte(raw[i:], '>')
-			if j < 0 {
+			if j < 0 || !endsAddressing(raw[i+j+1:]) {
 				break scan
 			}
 			i += j + 1
@@ -134,6 +138,52 @@ scan:
 		}
 	}
 	return raw[:i], raw[i:]
+}
+
+// endsAddressing reports whether what follows a mention leaves it standing
+// alone, as addressing: nothing, a space or line break, or a QuoteIntro and
+// its line break.
+func endsAddressing(rest string) bool {
+	if r, ok := strings.CutPrefix(rest, QuoteIntro); ok {
+		return strings.HasPrefix(strings.TrimLeft(r, " \t"), string(LineSeparator))
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return rest == "" || unicode.IsSpace(r)
+}
+
+// SplitEdit separates what an edit box leaves out of a twt, its subject
+// (with any mention written before it), from what the box shows: the
+// rest, the mentions that address a reply included, so that what's saved
+// is what was shown. The QuoteIntro of a reply that starts with a quote is
+// left out too, keeping its line break; JoinEdit writes it back. A twt
+// without a subject is all body.
+func SplitEdit(raw string) (subject, body string) {
+	_, _, end, ok := findSubject(raw)
+	if !ok {
+		return "", raw
+	}
+	prefix, rest := SplitAddressing(raw)
+	mentions := strings.TrimLeft(prefix[end:], " \t")
+	if m, ok := strings.CutSuffix(mentions, string(LineSeparator)); ok {
+		m = strings.TrimSuffix(strings.TrimRight(m, " \t"), QuoteIntro)
+		mentions = strings.TrimRight(m, " \t") + string(LineSeparator)
+	}
+	return raw[:end], strings.TrimLeft(mentions+rest, " \t"+string(LineSeparator))
+}
+
+// JoinEdit puts a subject, as SplitEdit gives it, back before the text of
+// an edit box. The mentions the text starts with address the reply again,
+// and a quote after them goes on its own line, after a QuoteIntro, as
+// JoinAddressing lays out a new reply.
+func JoinEdit(subject, body string) string {
+	if subject == "" {
+		return body
+	}
+	prefix, rest := SplitAddressing(subject + " " + body)
+	if r := strings.TrimLeft(rest, " \t\n"+string(LineSeparator)); strings.HasPrefix(r, ">") {
+		rest = r
+	}
+	return JoinAddressing(prefix, rest)
 }
 
 // JoinAddressing puts a reply's addressing (as SplitAddressing or

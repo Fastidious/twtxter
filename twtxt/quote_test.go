@@ -42,6 +42,9 @@ func TestQuoteLines(t *testing.T) {
 		{"bullets", "(#abc) list:\u2028- one\u2028- two", []string{"list:", "- one…"}},
 		{"styles dropped", "(#abc) **so** good", []string{"so good"}},
 		{"a quoting reply quoted", "(#abc) " + movq + ", re:\u2028> earlier words\u2028\u2028Test.", []string{"Test."}},
+		{"a mention the sentence starts with", "(#abc) " + movq + ", can you check?", []string{movq + ", can you check?"}},
+		{"after the addressing", "(#abc) @<bob https://b.example/twtxt.txt> " + movq + "'s too", []string{movq + "'s too"}},
+		{"an intro with no quote after it", "(#abc) " + movq + ", re: that", []string{movq + ", re: that"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
