@@ -46,8 +46,8 @@ microblog made of plain text files. It is built with Bubble Tea v2.
 ## Install
 
 Download the archive for your system from the
-[releases](https://git.mills.io/fastidious/twtxter/releases) (macOS and
-Linux, amd64 and arm64), check it against the checksums file, and put
+[releases](https://git.mills.io/fastidious/twtxter/releases) (macOS, Linux
+and FreeBSD, amd64 and arm64), check it against the checksums file, and put
 `twtxter` on your PATH. The macOS binaries are signed and notarised.
 
 Or install it with Go 1.27.4 or later:
