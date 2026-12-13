@@ -15,11 +15,13 @@ import (
 )
 
 // relTime formats a timestamp relative to now: "now", "3m", "2h", "5d",
-// "Mar 4", "2023 Mar 4".
+// "Mar 4", "2023 Mar 4". A time less than a minute ahead is "now" too: the
+// interface's clock moves only every 30 seconds, so a twt just posted or a
+// sync just finished is ahead of it. Any later one is shown in full.
 func relTime(t, now time.Time) string {
 	d := now.Sub(t)
 	switch {
-	case d < 0:
+	case d <= -time.Minute:
 		return t.Local().Format("Jan 2 15:04")
 	case d < time.Minute:
 		return "now"

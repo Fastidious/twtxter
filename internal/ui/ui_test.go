@@ -2143,3 +2143,29 @@ func TestSidebarDimsFailingFeed(t *testing.T) {
 		}
 	}
 }
+
+func TestRelTime(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.Local)
+	for _, tc := range []struct {
+		ago  time.Duration
+		want string
+	}{
+		{0, "now"},
+		{59 * time.Second, "now"},
+		{time.Minute, "1m"},
+		{2 * time.Hour, "2h"},
+		{5 * 24 * time.Hour, "5d"},
+		{30 * 24 * time.Hour, "Nov 13"},
+		// The interface's clock is up to a tick behind a twt just posted
+		// or a sync just finished.
+		{-time.Second, "now"},
+		{-30 * time.Second, "now"},
+		{-59 * time.Second, "now"},
+		{-time.Minute, "Dec 13 12:01"},
+		{-48 * time.Hour, "Dec 15 12:00"},
+	} {
+		if got := relTime(now.Add(-tc.ago), now); got != tc.want {
+			t.Errorf("relTime %v ago = %q, want %q", tc.ago, got, tc.want)
+		}
+	}
+}
