@@ -1797,6 +1797,45 @@ func TestDraftSurvivesAReply(t *testing.T) {
 	}
 }
 
+// A text box hides its cursor while the terminal is out of focus, and shows
+// it again when the focus is back, before anything is typed. A dialog that
+// opened over it meanwhile doesn't keep it hidden.
+func TestCursorReturnsWithFocus(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		open func(a *App) tea.Cmd
+	}{
+		{"new twt", func(a *App) tea.Cmd { return a.openComposer(composeNew, nil, "", "") }},
+		{"draft", func(a *App) tea.Cmd { return a.openComposer(composeNew, nil, "half a thought", "") }},
+		{"prompt", func(a *App) tea.Cmd {
+			return a.prompt("Search", "", "words", func(string) tea.Cmd { return nil })
+		}},
+		{"form", (*App).openMetaEditor},
+		{"palette", (*App).openPalette},
+	} {
+		for _, covered := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s covered=%v", tc.name, covered), func(t *testing.T) {
+				h := newHarness(t, media.ProtoNone)
+				h.size(160, 48)
+				tc.open(h.app)
+				box := h.app.overlays[0]
+				shown := box.View(h.app)
+				h.app.Update(tea.BlurMsg{})
+				if box.View(h.app) == shown {
+					t.Fatal("the cursor shows while the terminal is out of focus")
+				}
+				if covered {
+					h.app.confirm("Publish anyway?", "", "Publish anyway", func() tea.Cmd { return nil })
+				}
+				h.app.Update(tea.FocusMsg{})
+				if got := box.View(h.app); got != shown {
+					t.Errorf("the cursor didn't come back with the focus:\n%q\nwant\n%q", got, shown)
+				}
+			})
+		}
+	}
+}
+
 // The profile card's key hints are accented like the status bar's, and
 // offer a mention on other people's profiles.
 func TestProfileCardHints(t *testing.T) {

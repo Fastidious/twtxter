@@ -360,6 +360,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.FocusMsg:
 		cmds = append(cmds, a.checkOwnFile())
+		// A text box hid its cursor when the focus left, and shows it again
+		// on this. Every overlay gets it, not just the top one: another may
+		// have opened over the text box since.
+		for _, o := range a.overlays {
+			_, cmd := o.Update(a, msg)
+			cmds = append(cmds, cmd)
+		}
 
 	case indexMsg:
 		a.reloading = false
