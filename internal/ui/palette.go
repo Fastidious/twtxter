@@ -135,7 +135,7 @@ func (a *App) paletteEntries() []paletteEntry {
 	if a.view.kind == vPod {
 		list = "the Pod view"
 	}
-	if a.grouped {
+	if a.viewGrouped() {
 		add(reading, ActGrouped, "Show "+list+" chronologically")
 	} else {
 		add(reading, ActGrouped, "Group "+list+" by conversation")

@@ -33,7 +33,7 @@ func (a *App) buildItems() []item {
 	switch a.view.kind {
 	case vPod:
 		ts := ix.Pod()
-		if a.grouped {
+		if a.podGrouped {
 			items = convs(ix.Group(ts))
 		} else {
 			items = a.insertDivider(twts(ts), ts)
@@ -188,6 +188,9 @@ func (a *App) setView(v view, push bool) tea.Cmd {
 		}
 	} else {
 		a.history = nil
+	}
+	if v.kind == vPod {
+		a.podGrouped = false
 	}
 	a.view = v
 	a.list.offset = 0

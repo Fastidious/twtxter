@@ -118,7 +118,7 @@ A pod is a website that runs twtxter-web and keeps your feed for you. With an ac
 twtxter then copies the account and stays up to date while it's open:
 
 - **The same account in both places:** the timeline, unread twts, bookmarks, mutes, filters and follows are the pod's. The filters in your `config.toml` apply as well; the theme and the layout are this computer's own.
-- **Pod view (`8`):** what everyone with an account on the pod writes, whether or not you follow them.
+- **Pod view (`8`):** what everyone with an account on the pod writes, whether or not you follow them. It always opens as a plain list, whatever `ui.timeline` says. `g` groups it by conversation until you open it again, and leaves the Timeline as it is.
 - **Posting:** twts, replies, edits and deletions go to the pod, which publishes them. If you set a publishing delay on the pod, the status bar counts down and `P` publishes at once.
 - **Offline:** everything copied stays readable and searchable. What you mark as read, bookmark or mute is sent when the pod is back. Posting, editing and following need the pod: if it can't be reached, your text comes back to send again or to keep as a draft.
 - **Your profile (`M`):** the description and links. Your avatar and the rest of the account are in the pod's settings, in a browser.

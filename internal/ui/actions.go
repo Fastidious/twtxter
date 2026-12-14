@@ -139,9 +139,13 @@ func (a *App) do(act Action) tea.Cmd {
 	case ActAllReadAll:
 		return a.confirmMarkRead("all views", a.ix.All)
 	case ActGrouped:
-		a.grouped = !a.grouped
-		if a.view.kind != vTimeline && a.view.kind != vPod {
-			return a.setView(view{kind: vTimeline}, false)
+		if a.view.kind == vPod {
+			a.podGrouped = !a.podGrouped
+		} else {
+			a.grouped = !a.grouped
+			if a.view.kind != vTimeline {
+				return a.setView(view{kind: vTimeline}, false)
+			}
 		}
 		a.list.setItems(a.buildItems(), "")
 		return a.syncThread()
@@ -339,7 +343,18 @@ func (a *App) confirmMarkRead(label string, twts []*store.Twt) tea.Cmd {
 	return nil
 }
 
-// timelineMode is the current grouping as a ui.timeline value, and how to
+// viewGrouped reports whether the toggle finds its list grouped by
+// conversation: the Pod view's own in the Pod view, the Timeline's anywhere
+// else. They are apart because a grouped row shows who started the
+// conversation, often someone who isn't on the pod.
+func (a *App) viewGrouped() bool {
+	if a.view.kind == vPod {
+		return a.podGrouped
+	}
+	return a.grouped
+}
+
+// timelineMode is the Timeline's grouping as a ui.timeline value, and how to
 // say it ("grouped by conversation").
 func (a *App) timelineMode() (mode, how string) {
 	if a.grouped {

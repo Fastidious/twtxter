@@ -66,7 +66,8 @@ type App struct {
 	side        sidebar
 	list        list
 	thread      *threadPane
-	grouped     bool
+	grouped     bool // the Timeline, by conversation
+	podGrouped  bool // the Pod view, which always opens as a list (see setView)
 	maximized   bool
 	sideHidden  bool
 	pushed      bool // single-pane mode: the thread is shown instead of the list
@@ -1173,7 +1174,7 @@ func (a *App) listTitle(width int) (string, string) {
 	title := info.name
 	switch a.view.kind {
 	case vTimeline, vPod:
-		if a.grouped {
+		if a.viewGrouped() {
 			title += " · conversations"
 		}
 	case vFeed:

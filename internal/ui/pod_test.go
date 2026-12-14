@@ -28,7 +28,7 @@ type podHarness struct {
 
 // newPodHarness opens ada's account: she follows bob, and eve is on the
 // pod too. Nothing is copied until sync.
-func newPodHarness(t *testing.T) *podHarness {
+func newPodHarness(t *testing.T, opts ...func(*config.Config)) *podHarness {
 	t.Helper()
 	p := podtest.New("ada")
 	t.Cleanup(p.Close)
@@ -41,6 +41,9 @@ func newPodHarness(t *testing.T) *podHarness {
 	cfg.Path = filepath.Join(dir, "config.toml")
 	if err := config.WriteNew(cfg.Path, cfg.Me, "true"); err != nil {
 		t.Fatal(err)
+	}
+	for _, o := range opts {
+		o(cfg)
 	}
 	cfg.Pod = config.Pod{URL: p.URL, Nick: "ada"}
 	if err := config.SetPod(cfg.Path, cfg.Pod); err != nil {
@@ -167,6 +170,62 @@ func TestPodView(t *testing.T) {
 			t.Errorf("the commands have %q", e.label)
 		}
 	}
+}
+
+// The Pod view opens as a list of what the people on the pod write, also
+// with a grouped Timeline: a grouped row shows who started a conversation,
+// often someone who isn't on the pod. Grouping one leaves the other alone.
+func TestPodViewOpensAsAList(t *testing.T) {
+	h := newPodHarness(t, func(c *config.Config) { c.UI.Timeline = "grouped" })
+	root := h.pod.AddTwt(h.bob, minutesAgo(40), "bob starts")
+	h.pod.AddTwt(1, minutesAgo(30), "(#"+root+") ada answers")
+	h.sync()
+	check := func(when, want string, pod, timeline bool) {
+		t.Helper()
+		if got, _ := h.app.listTitle(100); got != want {
+			t.Errorf("%s: the list is %q, want %q", when, got, want)
+		}
+		if h.app.podGrouped != pod || h.app.grouped != timeline {
+			t.Errorf("%s: Pod grouped %v, Timeline grouped %v", when, h.app.podGrouped, h.app.grouped)
+		}
+	}
+	offers := func(label string) {
+		t.Helper()
+		for _, e := range h.app.paletteEntries() {
+			if e.label == label {
+				return
+			}
+		}
+		t.Errorf("the commands don't have %q", label)
+	}
+
+	check("at first", "Timeline · conversations", false, true)
+	h.key("8")
+	check("8", "Pod", false, true)
+	offers("Group the Pod view by conversation")
+	if len(h.app.list.items) != 1 {
+		t.Fatalf("%d rows, want ada's twt alone", len(h.app.list.items))
+	}
+	if it, ok := h.app.list.items[0].(twtItem); !ok || !strings.Contains(it.t.Text, "ada answers") {
+		t.Errorf("the row is %#v", h.app.list.items[0])
+	}
+	h.key("g")
+	check("g in the Pod view", "Pod · conversations", true, true)
+	offers("Show the Pod view chronologically")
+
+	// Back from a profile, it's as you left it; opened again, it's a list.
+	h.key("p")
+	if h.app.view.kind != vFeed {
+		t.Fatalf("p: view %v", h.app.view.kind)
+	}
+	h.key("esc")
+	check("back", "Pod · conversations", true, true)
+	h.key("1")
+	check("1", "Timeline · conversations", true, true)
+	h.key("g")
+	check("g in the Timeline", "Timeline", true, false)
+	h.key("8")
+	check("8 again", "Pod", false, false)
 }
 
 // With a local feed there's no sign of a Pod view but a way to get one.
