@@ -439,7 +439,9 @@ func (c *composer) submit(a *App, confirmed bool) tea.Cmd {
 		hash := c.to.Hash
 		return a.runChange(func(ctx context.Context) (core.Change, error) { return svc.Edit(ctx, hash, text, true) })
 	default:
-		a.draft = ""
+		if c.mode == composeNew {
+			a.draft = "" // it's what this twt started as
+		}
 		return a.runChange(func(ctx context.Context) (core.Change, error) { return svc.Post(ctx, text) })
 	}
 }

@@ -1758,6 +1758,45 @@ func TestNewTwtMentionsSelectedProfile(t *testing.T) {
 	}
 }
 
+// Only the new twt it became uses up the draft, not a reply or a branch
+// sent meanwhile.
+func TestDraftSurvivesAReply(t *testing.T) {
+	h := newHarness(t, media.ProtoNone)
+	h.size(160, 48)
+	const draft = "half a thought"
+	send := func(want composeMode, text string) {
+		t.Helper()
+		c, ok := h.app.overlays[len(h.app.overlays)-1].(*composer)
+		if !ok || c.mode != want {
+			t.Fatalf("the composer isn't open for %v", want)
+		}
+		c.ta.SetValue(text)
+		if _, cmd := h.app.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}); cmd == nil {
+			t.Fatal("nothing was sent")
+		}
+	}
+	h.key("n")
+	h.app.overlays[0].(*composer).ta.SetValue(draft)
+	h.key("esc", "r")
+	send(composeReply, "a reply")
+	if h.app.draft != draft {
+		t.Errorf("after a reply the draft is %q", h.app.draft)
+	}
+	h.key("R")
+	send(composeBranch, "a branch")
+	if h.app.draft != draft {
+		t.Errorf("after a branch the draft is %q", h.app.draft)
+	}
+	h.key("n")
+	if got := h.app.overlays[0].(*composer).ta.Value(); got != draft {
+		t.Errorf("n opens with %q", got)
+	}
+	send(composeNew, draft+", finished")
+	if h.app.draft != "" {
+		t.Errorf("after sending it the draft is %q", h.app.draft)
+	}
+}
+
 // The profile card's key hints are accented like the status bar's, and
 // offer a mention on other people's profiles.
 func TestProfileCardHints(t *testing.T) {
