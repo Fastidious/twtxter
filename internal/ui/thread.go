@@ -67,6 +67,25 @@ func (p *threadPane) show(ix *core.Index, t *store.Twt) {
 	p.land(ix, t.Hash)
 }
 
+// update shows the conversation as it is in ix, which replaces old. An edit
+// changes a twt's hash, so the pane goes from the old one to the new. It
+// reports false when all it showed was a twt that has been deleted.
+func (p *threadPane) update(old, ix *core.Index) bool {
+	if t := p.selectedTwt(); t != nil {
+		if n := ix.EditedTo(old, t); n != nil && (ix.RootOf(n) == p.root || leaves(ix, t)) {
+			p.show(ix, n)
+			return true
+		}
+	}
+	if old != nil {
+		if n := ix.EditedTo(old, old.Lookup(p.focus)); n != nil && ix.RootOf(n) == p.root {
+			p.focus = n.Hash
+		}
+	}
+	p.rebuild(ix)
+	return p.th.Root.Twt != nil || len(p.th.Root.Children) > 0 || old == nil || old.Lookup(p.root) == nil
+}
+
 // land rebuilds the pane with the cursor on the twt hash. A twt in a folded
 // branch, past the depth limit or outside the zoomed branch has no row, so
 // land reveals it first.

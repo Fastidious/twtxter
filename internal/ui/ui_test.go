@@ -1560,6 +1560,34 @@ func TestSearchResultsTakeFocus(t *testing.T) {
 }
 
 // Open search results follow edits and deletes of the twts they show.
+// With a local feed too, an edited twt stays shown under its new hash.
+func TestEditedTwtStaysShownLocally(t *testing.T) {
+	h := newHarness(t, media.ProtoHalfBlock)
+	h.size(160, 40)
+	ctx := context.Background()
+	reload := func() {
+		t.Helper()
+		ix, err := h.svc.BuildIndex()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.app.Update(indexMsg{ix: ix})
+	}
+	ch, err := h.svc.Post(ctx, "zebra crosing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reload()
+	h.app.thread.show(h.app.ix, h.app.ix.Lookup(ch.Hash))
+	if ch, err = h.svc.Edit(ctx, ch.Hash, "zebra crossing", true); err != nil {
+		t.Fatal(err)
+	}
+	reload()
+	if tw := h.app.thread.selectedTwt(); tw == nil || tw.Hash != ch.Hash || h.app.thread.root != ch.Hash {
+		t.Errorf("the thread pane shows %s at %+v, want %s", h.app.thread.root, tw, ch.Hash)
+	}
+}
+
 func TestSearchFollowsEdits(t *testing.T) {
 	h := newHarness(t, media.ProtoHalfBlock)
 	h.size(160, 40)

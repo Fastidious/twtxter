@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -694,7 +695,8 @@ func (a *App) onSync(msg syncEventMsg) tea.Cmd {
 // applyIndex installs a new index, preserving selection and thread state.
 func (a *App) applyIndex(ix *core.Index) tea.Cmd {
 	var cmds []tea.Cmd
-	keep := a.list.selectedKey()
+	keep, edited := a.list.selectedKey(), a.editedKey(ix)
+	was := a.ix
 	a.ix = ix
 	a.cache = map[string]string{}
 	a.side.build(ix, a.view)
@@ -706,16 +708,25 @@ func (a *App) applyIndex(ix *core.Index) tea.Cmd {
 		}
 	}
 	off := a.list.offset
-	a.list.setItems(a.buildItems(), keep)
+	items := a.buildItems()
+	if edited != "" && slices.ContainsFunc(items, func(it item) bool { return it.key() == edited }) {
+		keep = edited
+	}
+	a.list.setItems(items, keep)
 	a.list.offset = min(off, a.list.cursor)
 	// Search results follow edits and deletes: run the search again.
 	if a.searchQuery != "" {
 		cmds = append(cmds, a.runSearch(a.searchQuery, true))
 	}
-	if a.thread.root != "" {
-		a.thread.rebuild(ix)
+	switch {
+	case a.thread.root == "":
+		cmds = append(cmds, a.syncThread())
+	case a.thread.update(was, ix):
 		cmds = append(cmds, a.gapFill())
-	} else {
+	default: // the twt it showed was deleted
+		if a.focus == paneThread {
+			a.focus, a.pushed = paneList, false
+		}
 		cmds = append(cmds, a.syncThread())
 	}
 

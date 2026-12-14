@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -661,4 +662,191 @@ func TestSetupOnAPod(t *testing.T) {
 	if cfg := m.result; cfg == nil || !cfg.HasLocal() || cfg.UI.Theme != "nord" || cfg.Publish.Hook != "true" {
 		t.Errorf("config after setup: %+v", cfg)
 	}
+}
+
+// An edit changes a twt's hash: the list and the thread pane go along.
+func TestEditedTwtStaysShown(t *testing.T) {
+	ctx := context.Background()
+	const gone = "isn't in any feed you know"
+	// pick selects the twt hash in the list.
+	pick := func(h *podHarness, hash string) {
+		t := h.t
+		t.Helper()
+		for i, it := range h.app.list.items {
+			switch it := it.(type) {
+			case twtItem:
+				if it.t.Hash != hash {
+					continue
+				}
+			case convItem:
+				if it.c.Root != hash {
+					continue
+				}
+			default:
+				continue
+			}
+			h.app.list.cursor = i
+			h.app.syncThread()
+			return
+		}
+		t.Fatalf("%s isn't in the list", hash)
+	}
+	shows := func(h *podHarness, hash string) {
+		t := h.t
+		t.Helper()
+		if tw := h.app.thread.selectedTwt(); tw == nil || tw.Hash != hash || h.app.thread.focus != hash {
+			t.Errorf("the thread pane is at %+v (focus %s), want %s", tw, h.app.thread.focus, hash)
+		}
+		if strings.Contains(h.screen(), gone) {
+			t.Errorf("the old twt is still looked for:\n%s", h.screen())
+		}
+	}
+	listAt := func(h *podHarness, hash string) {
+		t := h.t
+		t.Helper()
+		switch it := h.app.list.selected().(type) {
+		case twtItem:
+			if it.t.Hash == hash {
+				return
+			}
+		case convItem:
+			if it.c.Root == hash {
+				return
+			}
+		}
+		t.Errorf("the list is at %q, want %s", h.app.list.selectedKey(), hash)
+	}
+	edit := func(h *podHarness, hash, text string) string {
+		t := h.t
+		t.Helper()
+		ch, err := h.svc.Edit(ctx, hash, text, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.app.podChanged(ch)
+		h.reindex()
+		return ch.Hash
+	}
+
+	for _, focus := range []pane{paneList, paneThread} {
+		for _, grouped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("focus %d grouped %v", focus, grouped), func(t *testing.T) {
+				h := newPodHarness(t)
+				h.app.grouped = grouped
+				h.pod.AddTwt(h.bob, minutesAgo(5), "bob writes")
+				x := h.pod.AddTwt(1, minutesAgo(20), "helo")
+				h.sync()
+				pick(h, x)
+				h.app.focus = focus
+				now := edit(h, x, "hello")
+				shows(h, now)
+				listAt(h, now)
+				if h.app.focus != focus {
+					t.Errorf("the focus moved to %d", h.app.focus)
+				}
+			})
+		}
+	}
+
+	t.Run("reply", func(t *testing.T) {
+		h := newPodHarness(t)
+		root := h.pod.AddTwt(h.bob, minutesAgo(30), "bob writes")
+		x := h.pod.AddTwt(1, minutesAgo(20), "(#"+root+") helo")
+		h.pod.AddTwt(h.bob, minutesAgo(10), "(#"+root+") bye")
+		h.sync()
+		pick(h, x)
+		now := edit(h, x, "(#"+root+") hello")
+		shows(h, now)
+		listAt(h, now)
+		if h.app.thread.root != root || len(h.app.thread.rows) != 3 {
+			t.Errorf("conversation %s with %d rows, want %s with 3", h.app.thread.root, len(h.app.thread.rows), root)
+		}
+	})
+
+	t.Run("yours with replies", func(t *testing.T) {
+		h := newPodHarness(t)
+		x := h.pod.AddTwt(1, minutesAgo(20), "helo")
+		h.pod.AddTwt(h.bob, minutesAgo(10), "(#"+x+") hi")
+		h.sync()
+		pick(h, x)
+		now := edit(h, x, "hello")
+		shows(h, now)
+		listAt(h, now)
+	})
+
+	t.Run("search", func(t *testing.T) {
+		h := newPodHarness(t)
+		h.pod.AddTwt(h.bob, minutesAgo(5), "a zebra")
+		x := h.pod.AddTwt(1, minutesAgo(20), "zebra crosing")
+		h.sync()
+		h.app.Update(h.app.runSearch("zebra", false)())
+		pick(h, x)
+		now := edit(h, x, "zebra crossing")
+		listAt(h, now)
+		h.app.Update(h.app.runSearch("zebra", true)())
+		shows(h, now)
+		listAt(h, now)
+	})
+
+	// A bookmark stays on the old twt, and so does the list.
+	t.Run("bookmarks", func(t *testing.T) {
+		h := newPodHarness(t)
+		other := h.pod.AddTwt(h.bob, minutesAgo(5), "bob writes")
+		x := h.pod.AddTwt(1, minutesAgo(20), "helo")
+		h.sync()
+		for _, hash := range []string{other, x} {
+			if err := h.svc.SetBookmark(hash, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.reindex()
+		h.app.setView(view{kind: vBookmarks}, false)
+		pick(h, x)
+		shows(h, edit(h, x, "hello"))
+		listAt(h, x)
+	})
+
+	// Someone else's edit, with and without replies to what it was.
+	for _, replied := range []bool{false, true} {
+		t.Run(fmt.Sprintf("theirs, replied %v", replied), func(t *testing.T) {
+			h := newPodHarness(t)
+			at := minutesAgo(20)
+			h.pod.AddTwt(h.bob, minutesAgo(5), "something else")
+			x := h.pod.AddTwt(h.bob, at, "helo")
+			if replied {
+				h.pod.AddTwt(1, minutesAgo(10), "(#"+x+") hi")
+			}
+			h.sync()
+			pick(h, x)
+			h.pod.RemoveTwt(x)
+			now := h.pod.AddTwt(h.bob, at, "hello")
+			h.sync()
+			if replied {
+				shows(h, x) // still the conversation you were reading
+			} else {
+				shows(h, now)
+			}
+			listAt(h, now)
+		})
+	}
+
+	t.Run("deleted", func(t *testing.T) {
+		h := newPodHarness(t)
+		other := h.pod.AddTwt(h.bob, minutesAgo(5), "bob writes")
+		x := h.pod.AddTwt(1, minutesAgo(20), "helo")
+		h.sync()
+		pick(h, x)
+		h.app.focus = paneThread
+		ch, err := h.svc.Delete(ctx, x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.app.podChanged(ch)
+		h.reindex()
+		shows(h, other)
+		listAt(h, other)
+		if h.app.focus != paneList {
+			t.Error("the thread pane kept the focus, at another twt")
+		}
+	})
 }

@@ -223,6 +223,31 @@ func (ix *Index) Lookup(hash string) *store.Twt {
 	return best
 }
 
+// EditedTo finds what t, a twt of the older index old, was edited to since.
+// An edit changes the hash but keeps the time, so it's the new twt of the
+// same feed and time. It's nil when t is still in its feed, or was deleted.
+func (ix *Index) EditedTo(old *Index, t *store.Twt) *store.Twt {
+	if old == nil || t == nil || ix.live(t.FeedID, t.Hash) {
+		return nil
+	}
+	for _, n := range ix.All {
+		if n.FeedID == t.FeedID && n.Created.Equal(t.Created) && ix.live(n.FeedID, n.Hash) && !old.live(n.FeedID, n.Hash) {
+			return n
+		}
+	}
+	return nil
+}
+
+// live reports whether a feed has the twt hash, itself or in an archive.
+func (ix *Index) live(feedID int64, hash string) bool {
+	for _, t := range ix.ByHash[hash] {
+		if t.FeedID == feedID && (t.Present || t.Archived) {
+			return true
+		}
+	}
+	return false
+}
+
 // Hidden reports whether filters, mutes or settings hide t, and whether a
 // "dim" filter applies.
 func (ix *Index) Hidden(t *store.Twt) (hidden, dim bool) {

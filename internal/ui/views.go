@@ -329,6 +329,39 @@ func (a *App) renderPreview(f *store.Feed, sg *core.Suggestion, width, height in
 	return strings.Join(out, "\n")
 }
 
+// editedKey is the key that the list's selection has in ix, about to be
+// installed, if an edit changed its hash; "" otherwise. Search results are
+// from before ix, so there the edited twt takes the old one's place until
+// the search has run again.
+func (a *App) editedKey(ix *core.Index) string {
+	switch it := a.list.selected().(type) {
+	case twtItem:
+		n := ix.EditedTo(a.ix, it.t)
+		if n == nil {
+			return ""
+		}
+		for i, t := range a.search {
+			if t.ID == it.t.ID {
+				a.search[i] = n
+			}
+		}
+		return twtItem{t: n}.key()
+	case convItem:
+		if n := ix.EditedTo(a.ix, it.c.RootTwt); n != nil && leaves(ix, it.c.RootTwt) {
+			return convItem{&core.Conversation{Root: ix.RootOf(n)}}.key()
+		}
+	}
+	return ""
+}
+
+// leaves reports whether to go from t, which was edited, to what it is now
+// when that's another conversation: after an edit of your own, or when
+// nothing is left of the old one. Replies to a twt stay with its old hash,
+// and someone else's edit doesn't take you away from reading them.
+func leaves(ix *core.Index, t *store.Twt) bool {
+	return ix.IsOwn(t) || ix.Lookup(t.Hash) == nil
+}
+
 // syncThread points the thread pane at the list selection and, with
 // mark_read = "on-select", marks the twt it lands on read: the selected twt,
 // or for a conversation the twt the pane opens at.
