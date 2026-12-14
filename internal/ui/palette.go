@@ -48,6 +48,9 @@ type paletteOverlay struct {
 func (a *App) paletteEntries() []paletteEntry {
 	var es []paletteEntry
 	add := func(section string, act Action, label string) {
+		if !a.applies(act) {
+			return
+		}
 		es = append(es, paletteEntry{section: section, label: label, keys: a.keys.First(act), run: func() tea.Cmd { return a.do(act) }})
 	}
 	t := a.selectedTwt()
@@ -113,6 +116,7 @@ func (a *App) paletteEntries() []paletteEntry {
 	add(views, ActView1, "Timeline")
 	add(views, ActView2, "Mentions")
 	add(views, ActView3, "Your threads")
+	add(views, ActView8, "Pod")
 	add(views, ActView4, "Bookmarks")
 	add(views, ActView5, "Discover")
 	add(views, ActView6, "Feeds")
@@ -127,10 +131,14 @@ func (a *App) paletteEntries() []paletteEntry {
 	}
 	add(reading, ActAllRead, "Mark "+scope+" as read")
 	add(reading, ActAllReadAll, "Mark everything as read")
+	list := "timeline"
+	if a.view.kind == vPod {
+		list = "the Pod view"
+	}
 	if a.grouped {
-		add(reading, ActGrouped, "Show timeline chronologically")
+		add(reading, ActGrouped, "Show "+list+" chronologically")
 	} else {
-		add(reading, ActGrouped, "Group timeline by conversation")
+		add(reading, ActGrouped, "Group "+list+" by conversation")
 	}
 	if mode, how := a.timelineMode(); mode != a.cfg.UI.Timeline {
 		add(reading, ActSaveGrouped, "Always open the timeline "+how)
@@ -160,7 +168,11 @@ func (a *App) paletteEntries() []paletteEntry {
 	}
 
 	const feeds = "Feeds"
-	add(feeds, ActRefresh, "Refresh all feeds")
+	if a.onPod() {
+		add(feeds, ActRefresh, "Sync with "+a.svc.Pod.Host())
+	} else {
+		add(feeds, ActRefresh, "Refresh all feeds")
+	}
 	add(feeds, ActSyncCfg, "Sync settings…")
 	add(feeds, ActFollowURL, "Follow a feed by URL…")
 	add(feeds, ActImport, "Import follows…")
@@ -173,7 +185,11 @@ func (a *App) paletteEntries() []paletteEntry {
 	}
 
 	const mine = "Your feed"
-	add(mine, ActMetadata, "Edit feed metadata…")
+	if a.onPod() {
+		add(mine, ActMetadata, "Edit your profile…")
+	} else {
+		add(mine, ActMetadata, "Edit feed metadata…")
+	}
 	add(mine, ActPublishCfg, "Publishing settings…")
 	if h, ok := a.svc.Holding(); ok {
 		add(mine, ActRetryHook, "Publish now (instead of in "+fmtLeft(h.Left(time.Now()))+")")
@@ -181,6 +197,12 @@ func (a *App) paletteEntries() []paletteEntry {
 		add(mine, ActRetryHook, "Retry publishing")
 	} else {
 		add(mine, ActRetryHook, "Publish now")
+	}
+	if a.onPod() {
+		add(mine, ActConnect, "Connect again…")
+		add(mine, ActDisconnect, "Disconnect from "+a.svc.Pod.Host()+"…")
+	} else {
+		add(mine, ActConnect, "Connect to a pod…")
 	}
 
 	const look = "Appearance"

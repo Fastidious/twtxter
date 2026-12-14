@@ -52,6 +52,8 @@ type composer struct {
 	suggTop int    // the first emoji shown: the slot scrolls through them
 	hushed  string // the word whose suggestions esc dismissed
 	confirm bool   // edit: waiting for the orphan confirmation
+	unsent  bool   // the pod didn't get it (see App.send)
+	replace bool   // unsent: waiting to hear if it may replace the draft there is
 
 	// prefix is the reply addressing — "(#hash) @<nick url> " — kept out of
 	// the text box and prepended when sending. An edit's is the subject
@@ -325,6 +327,14 @@ func (c *composer) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 				return false, nil
 			}
 		}
+		if c.replace {
+			c.replace = false
+			if m.String() != "y" {
+				return false, nil
+			}
+			a.draft = c.draftText(a)
+			return true, nil
+		}
 		if n := c.suggCount(); n > 0 {
 			switch m.String() {
 			case "up":
@@ -346,10 +356,20 @@ func (c *composer) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 		}
 		switch m.String() {
 		case "esc":
-			if c.mode == composeNew {
-				// Keep mentions in full: the nick-to-URL mapping of this
-				// composer is gone when the draft is reopened.
-				a.draft = a.expandMentions(c.ta.Value(), c.mentions)
+			switch {
+			case c.unsent && c.mode != composeEdit:
+				// The draft there is now is of another twt.
+				text := c.draftText(a)
+				if text == "" {
+					return true, nil
+				}
+				if a.draft != "" && a.draft != text {
+					c.replace = true
+					return false, nil
+				}
+				a.draft = text
+			case c.mode == composeNew:
+				a.draft = c.draftText(a)
 			}
 			return true, nil
 		case "ctrl+s", "ctrl+enter", "alt+enter":
@@ -428,6 +448,20 @@ func (c *composer) finalText(a *App) string {
 	return twtxt.SanitizeText(twtxt.JoinAddressing(c.prefix, text))
 }
 
+// draftText is what's kept as a draft, or nothing when the box is empty.
+// Mentions are in full, since this composer's nick-to-URL mapping is gone
+// when the draft is reopened. A reply comes with what it answers: sent as
+// a new twt, it's the reply.
+func (c *composer) draftText(a *App) string {
+	switch {
+	case c.mode == composeNew:
+		return a.expandMentions(c.ta.Value(), c.mentions)
+	case strings.TrimSpace(c.ta.Value()) == "":
+		return ""
+	}
+	return c.finalText(a)
+}
+
 func (c *composer) submit(a *App, confirmed bool) tea.Cmd {
 	text := c.finalText(a)
 	if strings.TrimSpace(c.ta.Value()) == "" {
@@ -437,12 +471,12 @@ func (c *composer) submit(a *App, confirmed bool) tea.Cmd {
 	switch c.mode {
 	case composeEdit:
 		hash := c.to.Hash
-		return a.runChange(func(ctx context.Context) (core.Change, error) { return svc.Edit(ctx, hash, text, true) })
+		return a.send(c, func(ctx context.Context) (core.Change, error) { return svc.Edit(ctx, hash, text, true) })
 	default:
-		if c.mode == composeNew {
+		if c.mode == composeNew && !c.unsent {
 			a.draft = "" // it's what this twt started as
 		}
-		return a.runChange(func(ctx context.Context) (core.Change, error) { return svc.Post(ctx, text) })
+		return a.send(c, func(ctx context.Context) (core.Change, error) { return svc.Post(ctx, text) })
 	}
 }
 
@@ -551,9 +585,14 @@ func (c *composer) View(a *App) string {
 	keys := "ctrl+s send · ctrl+e editor · esc close"
 	if c.mode == composeNew {
 		keys = "ctrl+s send · ctrl+e editor · esc keep draft"
+	} else if c.unsent && c.mode != composeEdit {
+		keys = "ctrl+s send again · ctrl+e editor · esc keep as a draft"
 	}
 	if c.confirm {
 		keys = st.warn.Render("Orphan the replies? y to save · any key to go back")
+	}
+	if c.replace {
+		keys = st.warn.Render("Replace your other draft? y · any key to go back")
 	}
 	foot := headerLine(st.faint.Render(keys), count, inner)
 	return a.modal(title, strings.Join(parts, "\n"), foot, w)

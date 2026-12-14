@@ -101,7 +101,7 @@ type App struct {
 	// archiveWarned: the user was told one is waiting to be published.
 	archiving, archiveWarned bool
 
-	knownMentions map[int64]bool
+	knownMentions map[string]bool // by hash
 	firstIndex    bool
 	startTime     time.Time
 	since         time.Time
@@ -115,9 +115,24 @@ type App struct {
 	toasts   []toast
 	toastID  int
 
+	// An account on a pod (see pod.go). ctx ends with the interface.
+	ctx        context.Context
+	stop       context.CancelFunc
+	live       chan struct{}   // something changed on the pod
+	syncQueued bool            // a syncSoonMsg is on its way
+	syncAgain  bool            // sync once more after the one under way
+	syncAsked  bool            // the sync under way was asked for
+	copied     int             // twts the first copy has so far
+	toldLost   bool            // the user was told the pod disconnected this app
+	asked      map[string]bool // conversations the pod was asked for, by root: true once it answered
+	sending    int             // changes on their way to the pod
+	switched   bool            // quit to open another account
+	switchNote string          // what to say there
+
 	draft       string // unsent composer text
 	inactiveSel bool   // rendering the list's selection while another pane has focus
 	warnings    []string
+	notes       []string
 
 	// Hiding in the background (see background.go).
 	hide       func(background.Terminal) error // nil: unsupported
@@ -139,6 +154,7 @@ type Options struct {
 	Version  string
 	Commit   string // git commit of the build, "" when unknown
 	Warnings []string
+	Notes    []string // what went well before it opened
 	// Hide starts a twtxter in the background for the terminal (see
 	// package background); nil where that isn't supported.
 	Hide func(background.Terminal) error
@@ -160,7 +176,11 @@ func New(o Options) *App {
 	if err != nil {
 		warnings = append(warnings, err.Error())
 	}
+	ctx, stop := context.WithCancel(context.Background())
 	a := &App{
+		ctx:           ctx,
+		stop:          stop,
+		asked:         map[string]bool{},
 		svc:           o.Service,
 		cfg:           o.Config,
 		paths:         o.Paths,
@@ -175,13 +195,14 @@ func New(o Options) *App {
 		cache:         map[string]string{},
 		raw:           map[int64]bool{},
 		now:           time.Now(),
-		knownMentions: map[int64]bool{},
+		knownMentions: map[string]bool{},
 		firstIndex:    true,
 		sideHidden:    o.Service.Store.Get(keySideHidden) == "1",
 		startTime:     time.Now(),
 		peeked:        map[string]bool{},
 		rects:         map[pane]rect{},
 		warnings:      warnings,
+		notes:         o.Notes,
 		hide:          o.Hide,
 		bgPrinted:     map[int64]bool{},
 		out:           os.Stdout,
@@ -255,9 +276,12 @@ type (
 // Init starts loading, syncing and the clock.
 func (a *App) Init() tea.Cmd {
 	a.restoreHidden()
-	cmds := []tea.Cmd{tea.RequestBackgroundColor, a.reload(), a.startSync(false), a.tick(), a.waitMedia(), a.holdTick()}
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, a.reload(), a.startSync(false), a.startLive(), a.tick(), a.waitMedia(), a.holdTick()}
 	for _, w := range a.warnings {
 		cmds = append(cmds, a.toast(toastWarn, w))
+	}
+	for _, n := range a.notes {
+		cmds = append(cmds, a.toast(toastOK, n))
 	}
 	if a.awayNote != "" {
 		cmds = append(cmds, a.toast(toastInfo, a.awayNote))
@@ -295,11 +319,11 @@ func (a *App) startSync(force bool) tea.Cmd {
 	if a.syncing || !a.cfg.Configured() {
 		return nil
 	}
-	a.syncing = true
+	a.syncing, a.syncAsked = true, force
 	a.syncDone, a.syncTotal, a.syncNew, a.syncErrs = 0, 0, 0, 0
 	ch := make(chan core.SyncEvent, 64)
 	a.syncCh = ch
-	go a.svc.Sync(context.Background(), force, ch)
+	go a.svc.Sync(a.ctx, force, ch)
 	return tea.Batch(waitSync(ch), a.spin())
 }
 
@@ -357,12 +381,31 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.cache = map[string]string{}
 		a.sideDirty = true
 		_ = a.svc.Store.Set("session_end", a.now.Format(time.RFC3339))
-		cmds = append(cmds, a.tick(), a.startSync(false), a.checkOwnFile())
+		cmds = append(cmds, a.tick(), a.checkOwnFile())
+		// A pod says when there's something to sync (see startLive).
+		if !a.onPod() || a.svc.PodDue(a.now) {
+			cmds = append(cmds, a.startSync(false))
+		}
+
+	case liveMsg:
+		cmds = append(cmds, a.waitLive(), a.syncSoon())
+
+	case syncSoonMsg:
+		cmds = append(cmds, a.onSyncSoon())
+
+	case conversationMsg:
+		cmds = append(cmds, a.onConversation(msg))
+
+	case sentMsg:
+		cmds = append(cmds, a.onSent(msg))
+
+	case disconnectedMsg:
+		cmds = append(cmds, a.onDisconnected(msg))
 
 	case spinMsg:
 		a.spinning = false
 		a.spinFrame++
-		if a.syncing || a.hooksRunning > 0 {
+		if a.syncing || a.hooksRunning > 0 || a.sending > 0 {
 			cmds = append(cmds, a.spin())
 		}
 
@@ -391,6 +434,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case peekMsg:
 		cmds = append(cmds, a.reload())
+		if msg.err != nil && a.onPod() { // elsewhere the feed shows it
+			cmds = append(cmds, a.toast(toastErr, podSays(a.svc.PodError(msg.err), a.svc.Pod)))
+		}
 
 	case archiveMsg:
 		if msg.err != nil {
@@ -600,6 +646,9 @@ func (a *App) checkOwnFile() tea.Cmd {
 }
 
 func (a *App) onSync(msg syncEventMsg) tea.Cmd {
+	if a.onPod() {
+		return a.onPodSync(msg)
+	}
 	if !msg.ok {
 		a.syncing = false
 		a.lastSync = time.Now()
@@ -669,6 +718,9 @@ func (a *App) applyIndex(ix *core.Index) tea.Cmd {
 	if a.view.kind == vDiscover && !a.discoverPeek {
 		cmds = append(cmds, a.peekSuggestions())
 	}
+	if a.onPod() {
+		cmds = append(cmds, a.holdTick()) // one begun on the web
+	}
 	return tea.Batch(cmds...)
 }
 
@@ -687,23 +739,28 @@ func (a *App) runSearch(q string, refresh bool) tea.Cmd {
 }
 
 // freshMentions returns the unread mentions in ix that weren't in the
-// last index, newest first; none the first time.
+// last index, newest first; none the first time, nor while an account on a
+// pod is being copied.
 func (a *App) freshMentions(ix *core.Index) []*store.Twt {
 	var fresh []*store.Twt
 	for _, t := range ix.Mentions() {
-		if !a.knownMentions[t.ID] {
-			a.knownMentions[t.ID] = true
+		if !a.knownMentions[t.Hash] {
+			a.knownMentions[t.Hash] = true
 			if !a.firstIndex && !t.Read {
 				fresh = append(fresh, t)
 			}
 		}
 	}
-	a.firstIndex = false
+	a.firstIndex = ix.Copying
 	return fresh
 }
 
-// gapFill peeks at likely authors of a missing conversation start.
+// gapFill peeks at likely authors of a missing conversation start, or asks
+// the pod for what it has of the conversation.
 func (a *App) gapFill() tea.Cmd {
+	if a.onPod() {
+		return a.fetchRest()
+	}
 	th := a.thread.th
 	if th == nil || th.Root.Twt != nil || len(th.MissingAuthors) == 0 || !a.cfg.Discovery.Peek {
 		return nil
@@ -807,7 +864,13 @@ func (a *App) runChange(fn func(ctx context.Context) (core.Change, error)) tea.C
 
 func (a *App) onChange(msg changeMsg) tea.Cmd {
 	if msg.err != nil {
+		if a.onPod() {
+			return a.toast(toastErr, podSays(msg.err, a.svc.Pod))
+		}
 		return a.toast(toastErr, msg.err.Error())
+	}
+	if a.onPod() {
+		return a.podChanged(msg.ch)
 	}
 	a.ownMod = a.svc.OwnModTime()
 	cmds := []tea.Cmd{a.reload(), a.publish(msg.ch)}
@@ -1102,7 +1165,7 @@ func (a *App) listTitle(width int) (string, string) {
 	info := viewInfo[a.view.kind]
 	title := info.name
 	switch a.view.kind {
-	case vTimeline:
+	case vTimeline, vPod:
 		if a.grouped {
 			title += " · conversations"
 		}
@@ -1178,6 +1241,8 @@ func (a *App) renderStatus() string {
 	left := st.pill.Render(name)
 	var parts []string
 	switch {
+	case a.onPod():
+		parts = append(parts, a.podStatus())
 	case a.syncing:
 		prog := ""
 		if a.syncTotal > 0 {
@@ -1207,6 +1272,8 @@ func (a *App) renderStatus() string {
 	}
 	if a.hooksRunning > 0 {
 		parts = append(parts, st.accent.Render(a.spinner())+st.muted.Render(" publishing"))
+	} else if a.sending > 0 {
+		parts = append(parts, st.accent.Render(a.spinner())+st.muted.Render(" sending"))
 	} else if hold := a.holdStatus(); hold != "" {
 		parts = append(parts, hold)
 	} else if a.svc.Unpublished() {

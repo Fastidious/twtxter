@@ -22,7 +22,9 @@ import (
 
 // First-run setup, and restoring a missing feed file.
 //
-// Setup takes two steps. The first asks where your feed is published and
+// It starts by asking where your feed is: in a file here, or on a pod. A
+// pod is connected to (see connect.go), and that's all. A file takes two
+// more steps. The first asks where your feed is published and
 // where to keep it, then looks for it: an existing local file is used as
 // is, otherwise the feed published at the URL is fetched. Only a clean
 // "not found" offers a new feed straight away. When the URL couldn't be
@@ -47,6 +49,8 @@ const (
 	stepYou                       // nick and publish command
 	stepRestore                   // restoring a missing feed file: confirm
 	stepFollows                   // follow the feeds the twtxt client follows?
+	stepStart                     // a feed of your own, or a pod's?
+	stepConnect                   // connecting to a pod
 )
 
 // feedSource is where the feed being set up comes from.
@@ -117,6 +121,10 @@ type setupModel struct {
 	offer    []twtxt.Follow // the feeds it follows that the feed found doesn't
 	takeThem bool           // the user chose to follow them
 
+	choose bool       // it starts at stepStart
+	onPod  bool       // the choice there
+	conn   *connector // stepConnect
+
 	result *config.Config
 	notes  []string
 	err    error
@@ -127,6 +135,7 @@ type setupModel struct {
 // cancelled.
 func RunSetup(paths config.Paths, version string) (*config.Config, []string, error) {
 	m := newSetup(paths, version, nil, core.FindOtherClient())
+	m.step, m.choose = stepStart, true
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		return nil, nil, err
 	}
@@ -165,6 +174,14 @@ func (m *setupModel) restyle() {
 	}
 	m.st = newStyles(p)
 	m.where = carry(m.where, m.buildWhere())
+	if m.conn != nil {
+		m.conn.st = m.st
+		if m.conn.step == connectAddress {
+			old := m.conn.form
+			m.conn.build("", "")
+			m.conn.form = carry(old, m.conn.form)
+		}
+	}
 	if m.you != nil {
 		m.you = carry(m.you, m.buildYou("", ""))
 	}
@@ -476,7 +493,15 @@ func (m *setupModel) submitYou(v []string) (tea.Cmd, string) {
 	if followed > 0 {
 		note += fmt.Sprintf(", and followed the %d %s the twtxt client follows (they go online the next time you publish your feed)", followed, plural(followed, "feed", "feeds"))
 	}
-	if err := config.WriteNew(m.paths.ConfigFile, config.Me{Nick: nick, URL: m.url, FeedFile: shortPath(m.file)}, hook); err != nil {
+	me, err := config.Me{Nick: nick, URL: m.url, FeedFile: shortPath(m.file)}, error(nil)
+	if _, serr := os.Stat(m.paths.ConfigFile); serr == nil {
+		// One without a feed, as after disconnecting from a pod: keep the
+		// rest of it.
+		err = config.SetMe(m.paths.ConfigFile, me, hook)
+	} else {
+		err = config.WriteNew(m.paths.ConfigFile, me, hook)
+	}
+	if err != nil {
 		return nil, err.Error()
 	}
 	cfg, _, err := config.Load(m.paths.ConfigFile)
@@ -741,9 +766,17 @@ func (m *setupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			m.stopCheck()
+			if m.conn != nil {
+				m.conn.end()
+			}
 			return m, tea.Quit
 		}
-		return m, m.key(msg)
+		if m.step != stepConnect {
+			return m, m.key(msg)
+		}
+	}
+	if m.step == stepConnect {
+		return m, m.connect(msg)
 	}
 	// Anything else (cursor blinks) goes to the form on screen.
 	var cmd tea.Cmd
@@ -761,9 +794,32 @@ func (m *setupModel) key(k tea.KeyPressMsg) tea.Cmd {
 	case stepWhere:
 		done, cmd := m.where.update(k)
 		if done && cmd == nil {
+			if m.choose {
+				m.step = stepStart
+				return nil
+			}
 			return tea.Quit // esc: setup cancelled
 		}
 		return cmd
+	case stepStart:
+		switch k.String() {
+		case "up", "down", "tab", "shift+tab":
+			m.onPod = !m.onPod
+		case "1", "2", "enter":
+			if s := k.String(); s != "enter" {
+				m.onPod = s == "2"
+			}
+			if !m.onPod {
+				m.step = stepWhere
+				return nil
+			}
+			if m.conn == nil {
+				m.conn = newConnector(m.st, m.paths, m.version, setupWidth, "", "")
+			}
+			m.step = stepConnect
+		case "esc":
+			return tea.Quit
+		}
 	case stepChecking:
 		if k.String() == "esc" {
 			m.stopCheck()
@@ -814,6 +870,48 @@ func (m *setupModel) key(k tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+// connect handles a message while connecting to a pod.
+func (m *setupModel) connect(msg tea.Msg) tea.Cmd {
+	done, cmd := m.conn.update(msg)
+	if !done {
+		return cmd
+	}
+	if m.conn.account == nil { // esc
+		m.conn.form.err = ""
+		m.step = stepStart
+		return cmd
+	}
+	cfg, _, err := config.Load(m.paths.ConfigFile)
+	if err != nil {
+		m.err = err
+		return tea.Quit
+	}
+	m.result = cfg
+	m.notes = append(m.notes, "Connected to "+hostOf(m.conn.account.URL)+" as "+m.conn.account.Nick)
+	return tea.Quit
+}
+
+// startView asks where your feed is.
+func (m *setupModel) startView() string {
+	st := m.st
+	lines := append(wrapStyled(st.muted, "twtxt is a decentralised microblog made of plain text files. Where is your feed, or where should it be?", setupWidth-4), "")
+	for i, o := range [][2]string{
+		{"In a file on this computer", "You publish it on a website of yours, for example with rsync or git."},
+		{"On a pod, such as twtxter.com", "You have an account there, and the pod publishes your feed for you."},
+	} {
+		marker, label := "  ", st.muted.Render(o[0])
+		if m.onPod == (i == 1) {
+			marker, label = st.accent.Render("› "), st.bold.Render(o[0])
+		}
+		lines = append(lines, marker+st.faint.Render(fmt.Sprint(i+1)+" ")+label)
+		for _, l := range wrapStyled(st.faint, o[1], setupWidth-8) {
+			lines = append(lines, "    "+l)
+		}
+		lines = append(lines, "")
+	}
+	return modalWith(st, m.title(), strings.Join(lines, "\n"), "↑↓ choose · enter continue · esc cancel", setupWidth)
+}
+
 func (m *setupModel) View() tea.View {
 	v := tea.NewView(lipgloss.Place(max(m.w, 1), max(m.h, 1), lipgloss.Center, lipgloss.Center, m.render()))
 	v.AltScreen = true
@@ -827,6 +925,10 @@ func (m *setupModel) render() string {
 		return strings.Join(wrapStyled(st.muted, text, setupWidth-4), "\n") + "\n"
 	}
 	switch m.step {
+	case stepStart:
+		return m.startView()
+	case stepConnect:
+		return m.conn.view()
 	case stepYou:
 		return m.you.view()
 	case stepChecking:

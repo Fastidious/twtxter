@@ -373,7 +373,7 @@ func (h *helpOverlay) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 
 func (h *helpOverlay) View(a *App) string {
 	st := a.st
-	groups, by := a.keys.Help()
+	groups, by := a.keys.Help(a.applies)
 	var cols []string
 	for _, g := range groups {
 		lines := []string{st.titleFocus.Render(g)}

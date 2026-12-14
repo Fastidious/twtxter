@@ -256,10 +256,10 @@ func (a *App) profileCard(f *store.Feed, width int, sel bool) string {
 		facts = append(facts, fmt.Sprintf("following %d", len(fl)))
 	}
 	facts = append(facts, fmt.Sprintf("%d twts", len(a.ix.FeedTwts(f.ID))))
-	if r, ok := f.Meta.Refresh(); ok {
+	if r, ok := f.Meta.Refresh(); ok && !a.onPod() {
 		facts = append(facts, "refresh "+r.String())
 	}
-	if f.Kind != store.KindOwn && !f.LastFetch.IsZero() {
+	if f.Kind != store.KindOwn && !f.LastFetch.IsZero() && !a.onPod() {
 		facts = append(facts, "fetched "+relTime(f.LastFetch, a.now))
 	}
 	lines = append(lines, st.muted.Render(ansi.Truncate(strings.Join(facts, " · "), cw, "…")))

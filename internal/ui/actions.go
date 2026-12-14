@@ -41,6 +41,9 @@ func (a *App) onKey(msg tea.KeyPressMsg) tea.Cmd {
 
 // do performs an action.
 func (a *App) do(act Action) tea.Cmd {
+	if !a.applies(act) {
+		return a.whyNot(act)
+	}
 	switch act {
 	case ActQuit:
 		return a.quit()
@@ -104,17 +107,17 @@ func (a *App) do(act Action) tea.Cmd {
 		if t == nil {
 			return nil
 		}
-		on, err := a.svc.Store.ToggleBookmark(t.Hash)
-		if err != nil {
+		on := !t.Marked
+		if err := a.svc.SetBookmark(t.Hash, on); err != nil {
 			return a.toast(toastErr, err.Error())
 		}
 		for _, same := range a.ix.ByHash[t.Hash] {
 			same.Marked = on
 		}
 		if on {
-			return a.toast(toastInfo, "★ Bookmarked")
+			return tea.Batch(a.syncSoon(), a.toast(toastInfo, "★ Bookmarked"))
 		}
-		return a.toast(toastInfo, "Bookmark removed")
+		return tea.Batch(a.syncSoon(), a.toast(toastInfo, "Bookmark removed"))
 	case ActMute:
 		return a.muteMenu()
 	case ActFollow:
@@ -137,7 +140,7 @@ func (a *App) do(act Action) tea.Cmd {
 		return a.confirmMarkRead("all views", a.ix.All)
 	case ActGrouped:
 		a.grouped = !a.grouped
-		if a.view.kind != vTimeline {
+		if a.view.kind != vTimeline && a.view.kind != vPod {
 			return a.setView(view{kind: vTimeline}, false)
 		}
 		a.list.setItems(a.buildItems(), "")
@@ -183,6 +186,7 @@ func (a *App) do(act Action) tea.Cmd {
 		a.overlays = append(a.overlays, &helpOverlay{})
 	case ActRefresh:
 		if a.syncing {
+			a.syncAsked = true
 			return a.toast(toastInfo, "Already syncing…")
 		}
 		return a.startSync(true)
@@ -192,8 +196,8 @@ func (a *App) do(act Action) tea.Cmd {
 			a.focus = paneList
 		}
 		_ = a.svc.Store.Set(keySideHidden, boolKV(a.sideHidden))
-	case ActView1, ActView2, ActView3, ActView4, ActView5, ActView6, ActView7:
-		k := map[Action]viewKind{ActView1: vTimeline, ActView2: vMentions, ActView3: vThreads, ActView4: vBookmarks, ActView5: vDiscover, ActView6: vFeeds, ActView7: vMe}[act]
+	case ActView1, ActView2, ActView3, ActView4, ActView5, ActView6, ActView7, ActView8:
+		k := map[Action]viewKind{ActView1: vTimeline, ActView2: vMentions, ActView3: vThreads, ActView4: vBookmarks, ActView5: vDiscover, ActView6: vFeeds, ActView7: vMe, ActView8: vPod}[act]
 		a.focus = paneList
 		a.pushed = false
 		return a.setView(view{kind: k}, false)
@@ -209,6 +213,10 @@ func (a *App) do(act Action) tea.Cmd {
 		return a.importFollows()
 	case ActMetadata:
 		return a.openMetaEditor()
+	case ActConnect:
+		return a.openConnect()
+	case ActDisconnect:
+		return a.disconnectPod()
 	case ActPublishCfg:
 		return a.openPublishSettings()
 	case ActSyncCfg:
@@ -273,6 +281,8 @@ func (a *App) viewScope() (string, []*store.Twt) {
 			}
 		}
 		return "your threads", out
+	case vPod:
+		return "the Pod view", ix.Pod()
 	case vBookmarks:
 		return "Bookmarks", ix.Bookmarks()
 	case vFeed:
@@ -318,13 +328,13 @@ func (a *App) confirmMarkRead(label string, twts []*store.Twt) tea.Cmd {
 		a.cache = map[string]string{}
 		a.sideDirty = true
 		a.list.setItems(a.buildItems(), a.list.selectedKey())
-		st := a.svc.Store
-		return func() tea.Msg {
-			if err := st.MarkRead(hashes...); err != nil {
+		svc := a.svc
+		return tea.Batch(func() tea.Msg {
+			if err := svc.MarkRead(true, hashes...); err != nil {
 				return errMsg{err}
 			}
 			return infoMsg(fmt.Sprintf("Marked %d %s as read ✓", n, plural(n, "twt", "twts")))
-		}
+		}, a.syncSoon())
 	}})
 	return nil
 }
@@ -517,14 +527,7 @@ func (a *App) open() tea.Cmd {
 	case suggItem:
 		f := it.s.Feed
 		if f == nil || f.ID == 0 {
-			u := it.s.URL
-			svc := a.svc
-			return tea.Batch(a.toast(toastInfo, "Fetching "+feedLabel(u)+"…"), func() tea.Msg {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				_, err := svc.PeekNow(ctx, u)
-				return peekMsg{err}
-			})
+			return tea.Batch(a.toast(toastInfo, "Fetching "+feedLabel(it.s.URL)+"…"), a.peek(it.s.URL))
 		}
 		return a.setView(view{kind: vFeed, feedID: f.ID}, true)
 	case profileItem:
@@ -674,14 +677,14 @@ func (a *App) muteMenu() tea.Cmd {
 	t := a.selectedTwt()
 	f := a.selectedFeed()
 	var opts []menuOption
-	st := a.svc.Store
+	svc := a.svc
 	set := func(kind, value string, on bool, msg string) tea.Cmd {
-		return tea.Sequence(func() tea.Msg {
-			if err := st.SetMute(kind, value, on); err != nil {
+		return tea.Batch(tea.Sequence(func() tea.Msg {
+			if err := svc.SetMute(kind, value, on); err != nil {
 				return errMsg{err}
 			}
 			return infoMsg(msg)
-		}, a.reload())
+		}, a.reload()), a.syncSoon())
 	}
 	if f != nil && f.Kind != store.KindOwn {
 		key := twtxt.NormalizeFeedURL(f.URL)

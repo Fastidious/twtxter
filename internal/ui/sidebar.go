@@ -23,6 +23,7 @@ const (
 	vMe
 	vFeed
 	vSearch
+	vPod
 )
 
 // view identifies what the main list shows.
@@ -42,6 +43,7 @@ var viewInfo = map[viewKind]struct{ icon, name string }{
 	vMe:        {"◐", "Your feed"},
 	vFeed:      {"◌", "Feed"},
 	vSearch:    {"⌕", "Search"},
+	vPod:       {"⌂", "Pod"},
 }
 
 type sideItem struct {
@@ -74,14 +76,23 @@ func (s *sidebar) build(ix *core.Index, current view) {
 		{v: view{kind: vTimeline}, count: unreadTL},
 		{v: view{kind: vMentions}, count: mentions},
 		{v: view{kind: vThreads}, count: threadsUnread},
+	}
+	if ix.OnPod {
+		items = append(items, sideItem{v: view{kind: vPod}, count: core.UnreadCount(ix.Pod())})
+	}
+	items = append(items, []sideItem{
 		{v: view{kind: vBookmarks}},
 		{v: view{kind: vDiscover}},
 		{v: view{kind: vFeeds}},
 		{v: view{kind: vMe}},
-	}
+	}...)
+	feedsAt := 0
 	for i := range items {
 		info := viewInfo[items[i].v.kind]
 		items[i].icon, items[i].label = info.icon, info.name
+		if items[i].v.kind == vFeeds {
+			feedsAt = i
+		}
 	}
 	// Feeds with problems flag the Feeds entry.
 	var feeds []*store.Feed
@@ -89,7 +100,7 @@ func (s *sidebar) build(ix *core.Index, current view) {
 		if f.Kind == store.KindFollow {
 			feeds = append(feeds, f)
 			if needsReview(f) {
-				items[5].alert = true
+				items[feedsAt].alert = true
 			}
 		}
 	}

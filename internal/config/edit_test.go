@@ -232,3 +232,75 @@ func TestDelayDefaultsAndBounds(t *testing.T) {
 		t.Errorf("2s: delay %v for %v, warnings %q", cfg.Publish.Delay, cfg.Publish.DelayFor, warnings)
 	}
 }
+
+// Connecting to a pod and back leaves the file as it was, byte for byte.
+func TestPodComesAndGoes(t *testing.T) {
+	local := Me{Nick: "me", URL: "https://me.example/twtxt.txt", FeedFile: "/tmp/twtxt.txt"}
+	account := Pod{URL: "https://pod.example", Nick: "ada"}
+	for name, content := range map[string]string{
+		"template":     Render(local, "rsync it"),
+		"short":        "[me]\nnick = \"me\"\nurl = \"https://me.example/twtxt.txt\"\nfeed_file = \"/tmp/twtxt.txt\"\n",
+		"with filters": "[me]\nnick = \"me\"\n\n[[filters]]\nkind = \"keyword\"\nvalue = \"crypto\" # no thanks\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "config.toml")
+			os.WriteFile(p, []byte(content), 0o600)
+			if err := SetPod(p, account); err != nil {
+				t.Fatal(err)
+			}
+			cfg, warnings, err := Load(p)
+			if err != nil || len(warnings) > 0 || cfg.Pod != account || !cfg.OnPod() || !cfg.Configured() {
+				t.Fatalf("connected: %+v %v %v", cfg.Pod, warnings, err)
+			}
+			if cfg.Me.Nick != "me" {
+				t.Errorf("the local feed's settings changed: %+v", cfg.Me)
+			}
+			if err := SetPod(p, Pod{URL: "https://other.example", Nick: "eve"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := ClearPod(p); err != nil {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(p); string(b) != content {
+				t.Errorf("after disconnecting:\n%s\nwant:\n%s", b, content)
+			}
+		})
+	}
+
+	// With no config yet, one is made, for the pod alone.
+	p := filepath.Join(t.TempDir(), "twtxter", "config.toml")
+	if err := SetPod(p, account); err != nil {
+		t.Fatal(err)
+	}
+	cfg, warnings, err := Load(p)
+	if err != nil || len(warnings) > 0 || !cfg.Configured() || cfg.HasLocal() {
+		t.Fatalf("pod only: %+v %v %v", cfg, warnings, err)
+	}
+	if err := ClearPod(p); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _, _ = Load(p); cfg.Configured() {
+		t.Error("configured without an account")
+	}
+	if err := SetMe(p, local, "rsync it"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); !strings.Contains(string(b), "# Your local twtxt.txt") {
+		t.Error("the template's comments are gone")
+	}
+	if cfg, _, _ = Load(p); cfg.Me != local || cfg.Publish.Hook != "rsync it" {
+		t.Errorf("local feed: %+v %q", cfg.Me, cfg.Publish.Hook)
+	}
+}
+
+// Nothing of the local feed is left to write or publish while connected.
+func TestUsePodLeavesTheLocalFeedOut(t *testing.T) {
+	c := Default()
+	c.Me = Me{Nick: "me", URL: "https://me.example/twtxt.txt", FeedFile: "/tmp/twtxt.txt"}
+	c.Publish.Hook, c.Publish.Delay = "rsync it", true
+	c.Pod = Pod{URL: "https://pod.example", Nick: "ada"}
+	c.UsePod("https://pod.example/~ada/twtxt.txt")
+	if c.Me.FeedFile != "" || c.Publish.Hook != "" || c.Publish.Delay || c.Archive.Enabled || c.Me.Nick != "ada" {
+		t.Errorf("%+v %+v %+v", c.Me, c.Publish, c.Archive)
+	}
+}

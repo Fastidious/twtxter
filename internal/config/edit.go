@@ -50,6 +50,39 @@ func SetMeURL(path, url string) error {
 	}, func(c *Config) bool { return c.Me.URL == url })
 }
 
+// SetMe fills in the local feed's identity and publish command.
+func SetMe(path string, me Me, hook string) error {
+	return edit(path, func(lines []string) []string {
+		lines = setKey(lines, "me", "nick", tomlString(me.Nick))
+		lines = setKey(lines, "me", "url", tomlString(me.URL))
+		lines = setKey(lines, "me", "feed_file", tomlString(me.FeedFile))
+		return setKey(lines, "publish", "hook", tomlString(hook))
+	}, func(c *Config) bool { return c.Me == me && c.Publish.Hook == hook })
+}
+
+// SetPod connects the config to an account on a pod: it adds the [pod]
+// table, or changes it, and leaves the local feed's settings alone. The
+// file is created if it doesn't exist yet.
+func SetPod(path string, p Pod) error {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		if err := WriteNew(path, Me{}, ""); err != nil {
+			return err
+		}
+	}
+	return edit(path, func(lines []string) []string {
+		lines = setKey(lines, "pod", "nick", tomlString(p.Nick))
+		return setKey(lines, "pod", "url", tomlString(p.URL))
+	}, func(c *Config) bool { return c.Pod == p })
+}
+
+// ClearPod takes the [pod] table out again, leaving the rest of the file
+// as it was.
+func ClearPod(path string) error {
+	return edit(path, func(lines []string) []string {
+		return removeTable(lines, "pod")
+	}, func(c *Config) bool { return c.Pod == Pod{} })
+}
+
 // SetTimeline updates [ui] timeline ("chronological" or "grouped") in place.
 func SetTimeline(path, mode string) error {
 	return edit(path, func(lines []string) []string {
@@ -111,6 +144,31 @@ func FormatDuration(d time.Duration) string {
 }
 
 var tableRe = regexp.MustCompile(`^\s*\[`)
+
+// removeTable drops [table] and its settings, with the blank line setKey
+// put before it. Comments inside stay.
+func removeTable(lines []string, table string) []string {
+	header := regexp.MustCompile(`^\s*\[\s*` + regexp.QuoteMeta(table) + `\s*\]\s*(#.*)?$`)
+	assign := regexp.MustCompile(`^\s*[A-Za-z0-9_"'-]+\s*=`)
+	var out []string
+	in := false
+	for _, l := range lines {
+		switch {
+		case header.MatchString(l):
+			in = true
+			if n := len(out); n > 0 && strings.TrimSpace(out[n-1]) == "" {
+				out = out[:n-1]
+			}
+			continue
+		case tableRe.MatchString(l):
+			in = false
+		case in && assign.MatchString(l):
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
 
 // setKey sets key = value inside [table], replacing an existing assignment
 // (including multi-line string values) and keeping its trailing comment, or

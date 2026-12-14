@@ -102,7 +102,7 @@ func TestStoreLifecycle(t *testing.T) {
 	if len(feeds) != 1 || feeds[0].TwtCount != 1 || feeds[0].Unread != 0 {
 		t.Errorf("feeds = %+v", feeds[0])
 	}
-	if on, _ := s.ToggleBookmark(a.Hash); !on {
+	if err := s.SetBookmark(a.Hash, true); err != nil {
 		t.Errorf("bookmark not set")
 	}
 	ids, err := s.Search("hel", 10)
@@ -206,7 +206,7 @@ func TestDeadTwts(t *testing.T) {
 	// A bookmark keeps a deleted twt.
 	keep := incoming(t, me, "2024-01-03T10:00:00Z", "keep this")
 	apply(mf, me, fixed, keep)
-	s.ToggleBookmark(keep.Hash)
+	s.SetBookmark(keep.Hash, true)
 	apply(mf, me, fixed)
 	if _, ok := rows()["keep this"]; !ok {
 		t.Errorf("bookmarked twt forgotten")

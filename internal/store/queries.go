@@ -53,6 +53,12 @@ func (s *Store) AllTwts() ([]*Twt, error) {
 	return s.queryTwts(`SELECT ` + twtCols + ` FROM twts t JOIN feeds f ON f.id = t.feed_id ORDER BY t.created DESC, t.id DESC`)
 }
 
+// FeedTwtsSince loads a feed's current twts written since t, newest first.
+func (s *Store) FeedTwtsSince(feedID int64, t time.Time) ([]*Twt, error) {
+	return s.queryTwts(`SELECT `+twtCols+` FROM twts t JOIN feeds f ON f.id = t.feed_id
+		WHERE t.feed_id = ? AND t.created >= ? AND t.present = 1 ORDER BY t.created DESC, t.id DESC`, feedID, t.Unix())
+}
+
 // TwtsByIDs loads specific twts.
 func (s *Store) TwtsByIDs(ids []int64) ([]*Twt, error) {
 	if len(ids) == 0 {

@@ -348,7 +348,7 @@ func (a *App) renderThread(p *threadPane, width, height int, focused bool) strin
 	if bc := a.breadcrumbs(p, width-2); bc != "" {
 		header = append(header, " "+bc, a.st.faint.Render(strings.Repeat("─", width)))
 	}
-	if p.th.Root.Twt == nil && len(p.zoom) == 0 && len(p.th.MissingAuthors) > 0 {
+	if p.th.Root.Twt == nil && len(p.zoom) == 0 && len(p.th.MissingAuthors) > 0 && a.lookingFor(p.root) {
 		header = append(header, a.st.faint.Render(ansi.Truncate(" ⋯ looking for the start of this conversation…", width, "…")))
 	}
 	avail := height - len(header)

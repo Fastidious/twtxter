@@ -413,6 +413,9 @@ func AddFollowsToFile(path string, follows []twtxt.Follow, own ...string) (int, 
 
 // NewFollows returns those of follows your feed doesn't follow yet.
 func (s *Service) NewFollows(follows []twtxt.Follow) ([]twtxt.Follow, error) {
+	if s.Pod != nil {
+		return s.podNewFollows(follows)
+	}
 	b, err := os.ReadFile(s.Cfg.Me.FeedFile)
 	if err != nil {
 		return nil, err
@@ -426,6 +429,9 @@ var ErrFollowAll = errors.New("you follow all of them already")
 // FollowMany follows several feeds in one change (one publish), skipping
 // those you follow already and your own feed.
 func (s *Service) FollowMany(ctx context.Context, follows []twtxt.Follow) (Change, error) {
+	if s.Pod != nil {
+		return s.podFollowMany(ctx, follows)
+	}
 	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
 		n := len(AddFollows(ff, follows, s.Cfg.Me.URL))
 		switch n {

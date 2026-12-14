@@ -40,6 +40,7 @@ microblog made of plain text files. It is built with Bubble Tea v2.
   - Gemini certificates are trusted on first use (see [Gemini certificates](#gemini-certificates)).
   - Neither protocol has conditional requests, so twtxter compares each download with the last one and skips the work when nothing changed.
 - **Your feed stays a plain file:** you post, reply, edit and delete, follow and unfollow (as `# follow` lines in your own feed), and edit metadata. A publish hook you choose uploads it after each change. Each save also stamps `# client = twtxter/<version>`, so the field always names the version that last wrote your feed.
+- **Or your account on a pod:** connect to a [twtxter-web](https://git.mills.io/fastidious/twtxter-web) pod such as twtxter.com, and twtxter shows that account instead: what you read, bookmark, mute, follow and post here is the same on the web. See [On a pod](#on-a-pod).
 - **Search** (FTS5), bookmarks, mutes, keyword and regex filters, and a grouped-by-conversation timeline (`g`).
 - **Configurable:** TOML config, every key remappable, five built-in themes plus custom ones, and light and dark detection.
 
@@ -103,9 +104,32 @@ Files (XDG locations, also on macOS):
 | Config | `~/.config/twtxter/config.toml` |
 | Custom themes | `~/.config/twtxter/themes/*.toml` |
 | Database (cache, read state, bookmarks) | `~/.local/share/twtxter/twtxter.db` |
+| A pod account: its copy, and the token that lets twtxter in | `~/.local/share/twtxter/pods/<pod>-<nick>/` |
 | Image cache | `~/.cache/twtxter/media` |
 
+## On a pod
+
+A pod is a website that runs twtxter-web and keeps your feed for you. With an account on one, twtxter can show that account instead of a feed file on your computer. Choose "On a pod" when you first run twtxter, or "Connect to a pod…" in the palette later:
+
+1. Type the pod's address, such as `twtxter.com`.
+2. twtxter shows a link and a code. Open the link in a browser, on any device, and sign in as usual.
+3. Check that the code is the same, and approve. twtxter never sees your password.
+
+twtxter then copies the account and stays up to date while it's open:
+
+- **The same account in both places:** the timeline, unread twts, bookmarks, mutes, filters and follows are the pod's. The filters in your `config.toml` apply as well; the theme and the layout are this computer's own.
+- **Pod view (`8`):** what everyone with an account on the pod writes, whether or not you follow them.
+- **Posting:** twts, replies, edits and deletions go to the pod, which publishes them. If you set a publishing delay on the pod, the status bar counts down and `P` publishes at once.
+- **Offline:** everything copied stays readable and searchable. What you mark as read, bookmark or mute is sent when the pod is back. Posting, editing and following need the pod: if it can't be reached, your text comes back to send again or to keep as a draft.
+- **Your profile (`M`):** the description and links. Your avatar and the rest of the account are in the pod's settings, in a browser.
+
+Your local feed isn't touched meanwhile: twtxter leaves `[me]`, `[publish]` and the feed file as they are, and runs no hook. "Disconnect from…" in the palette brings it back. You can also disconnect twtxter from the pod, under Connected apps in its settings. That's the one to use for a computer you no longer have.
+
+twtxter keeps one account open at a time. The pod needs twtxter-web v0.1.52 or later.
+
 ## How publishing works
+
+This is for a feed in a file on your computer. [On a pod](#on-a-pod), the pod publishes it.
 
 Your local `twtxt.txt` is the source of truth. Every change does three things:
 
@@ -188,7 +212,7 @@ appearance), filtered as you type.
 | `esc` `⌫` | back / zoom out | `e` `d` | edit / delete yours | `z` | maximize pane |
 | `␣` | next unread | `o` `i` `y` | open link, view image, copy | `/` | search |
 | | | `b` `m` `f` `p` | bookmark, mute, follow, profile | `ctrl+r` | refresh |
-| | | `N` | rename a feed you follow | | |
+| | | `N` | rename a feed you follow | `8` | everyone on the pod ([on a pod](#on-a-pod)) |
 | | | `u` `x` | toggle read, raw text | `F` `M` `P` | follow URL, edit metadata, retry publish |
 | | | | | `A` `T` `B` `L` | mark this view as read, next theme, hide bots, load archive |
 | | | | | `ctrl+z` | hide, keep syncing in the background |
@@ -234,6 +258,7 @@ terminal window's or tmux pane's only command.
 | Setting | Default | Meaning |
 |---|---|---|
 | `me.nick`, `me.url`, `me.feed_file` | — | your identity, the public URL (used for twt hashes) and the local file |
+| `pod.url`, `pod.nick` | — | the [pod](#on-a-pod) account in use. Connecting writes them and disconnecting removes them; while they're there, `me` and `publish` wait |
 | `publish.hook`, `publish.timeout` | `""`, `"60s"` | see above |
 | `sync.interval` | `"10m"` | minimum time between fetches of a feed (at least `1m`). The palette's "Sync settings…" changes it, along with `sync.respect_refresh` and `discovery.peek_interval`, without a restart |
 | `sync.respect_refresh` | `true` | honor a feed's `# refresh` when it is longer (up to a day) |
@@ -302,6 +327,10 @@ background), `unread`, `mention`, `warn`, `error`, `success`, `link`, `code`,
   follow.
 - **Gemini and Gopher** requests carry nothing but the URL, so the owners of
   feeds you follow there can't see you as a follower.
+- **On a pod**, the pod fetches the feeds, and twtxter talks to the pod (over
+  `https` only) and to the sites that host images. The token that lets it in
+  is in a file only you can read, never in `config.toml`. It can't be used to
+  change your password or passkeys, or to administer the pod.
 
 ### Gemini certificates
 
@@ -347,7 +376,8 @@ The code is organised by layer:
 | `twtxt` | the spec: parsing, hashing, metadata, the text tokenizer, the line-preserving feed writer, archive rotation and User-Agents (no I/O) |
 | `internal/store` | SQLite (pure Go) with FTS5 |
 | `fetch` | fetching over HTTP(S) (conditional), Gemini (with certificate pinning) and Gopher; `fetch/fetchtest` runs Gemini and Gopher servers for tests |
-| `internal/core` | sync, the in-memory index, threads, discovery and publishing |
+| `internal/core` | sync, the in-memory index, threads, discovery and publishing, for a local feed or an account on a pod |
+| `internal/pod` | the client for a twtxter-web pod; `internal/pod/podtest` is a pod in memory for tests |
 | `imagecache` | fetching images into a disk cache that revalidates daily, and decoding them within a 40-megapixel limit |
 | `avatar` | the pixel-art avatar of a feed without one, and the seed of every author color |
 | `internal/media` | terminal probing and image rendering |

@@ -314,6 +314,9 @@ func (o *formOverlay) position(a *App, w, h int) (int, int) {
 }
 
 func (a *App) openMetaEditor() tea.Cmd {
+	if a.onPod() {
+		return a.openPodProfile()
+	}
 	md, err := a.svc.OwnMetadata()
 	if err != nil {
 		return a.toast(toastErr, err.Error())
@@ -339,7 +342,7 @@ func (a *App) openMetaEditor() tea.Cmd {
 	fm.addInput("Avatar", "Absolute URL, or relative to your feed. Append #2024-12-01 to bust caches after changing the image.", "avatar.png", md.Avatar)
 	fm.addInput("Description", "A short bio.", "Tell people about yourself", md.Description)
 	fm.addInput("Other URLs", "Mirrors of this feed (space separated), e.g. the same file served over Gemini or Gopher.", "gemini://…  gopher://…", strings.Join(extra, " "))
-	fm.addArea("Links", "One per line: text, then URL. e.g. \"Blog https://example.com\"", strings.Join(md.Links, "\n"), a.dark)
+	fm.addArea("Links", linksHint, strings.Join(md.Links, "\n"), a.dark)
 	fm.addInput("Refresh", "Seconds clients should wait between fetches (optional).", "3600", md.Refresh)
 	confirmURL := false
 	fm.submit = func(v []string) (tea.Cmd, string) {
@@ -360,15 +363,9 @@ func (a *App) openMetaEditor() tea.Cmd {
 				return nil, "Refresh must be a positive number of seconds"
 			}
 		}
-		var links []string
-		for _, l := range strings.Split(linkText, "\n") {
-			if l = strings.TrimSpace(l); l != "" {
-				parts := strings.Fields(l)
-				if len(parts) < 2 && !strings.Contains(l, "://") {
-					return nil, fmt.Sprintf("Link %q needs a URL", l)
-				}
-				links = append(links, l)
-			}
+		links, msg := parseLinks(linkText)
+		if msg != "" {
+			return nil, msg
 		}
 		// Your feed URL lives in two places: the feed's "# url" (used for
 		// hashes) and me.url in the config (used to identify you). Keep
@@ -387,6 +384,21 @@ func (a *App) openMetaEditor() tea.Cmd {
 	fm.start()
 	a.overlays = append(a.overlays, &formOverlay{fm})
 	return nil
+}
+
+const linksHint = "One per line: text, then URL. e.g. \"Blog https://example.com\""
+
+// parseLinks reads a feed's links, one per line; msg says what's wrong.
+func parseLinks(text string) (links []string, msg string) {
+	for _, l := range strings.Split(text, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			if len(strings.Fields(l)) < 2 && !strings.Contains(l, "://") {
+				return nil, fmt.Sprintf("Link %q needs a URL", l)
+			}
+			links = append(links, l)
+		}
+	}
+	return links, ""
 }
 
 // shortPath shows p with "~" for the home folder.

@@ -60,7 +60,8 @@ func (a *App) onHoldTick() tea.Cmd {
 	a.holdTicking = false
 	h, ok := a.svc.Holding()
 	if !ok {
-		return nil
+		a.cache = map[string]string{} // a pod publishes on time by itself
+		return a.syncSoon()
 	}
 	if !h.Due(time.Now()) {
 		return a.holdTick()
@@ -70,6 +71,12 @@ func (a *App) onHoldTick() tea.Cmd {
 
 // releaseHold publishes what is held now.
 func (a *App) releaseHold() tea.Cmd {
+	if a.onPod() {
+		svc := a.svc
+		return a.runChange(func(ctx context.Context) (core.Change, error) {
+			return core.Change{Action: "release", Summary: "published"}, svc.ReleasePod(ctx)
+		})
+	}
 	ch, ok := a.svc.Release()
 	if !ok {
 		return nil
@@ -83,6 +90,12 @@ func (a *App) releaseHold() tea.Cmd {
 // under way finish: twtxter quits once your feed is published, and stays
 // open if that fails.
 func (a *App) quit() tea.Cmd {
+	if a.quitting && a.onPod() {
+		return a.toast(toastInfo, "Still sending to "+a.svc.Pod.Host()+": twtxter quits once that's done (ctrl+c quits now)")
+	}
+	if a.onPod() {
+		return a.quitPod()
+	}
 	if a.quitting {
 		return a.toast(toastInfo, "Still publishing your feed: twtxter quits once it's published (ctrl+c quits now)")
 	}
@@ -161,6 +174,9 @@ func capitalize(s string) string {
 // the interface opens and stops it mid-publish, the hold stays for the
 // interface to publish.
 func (a *App) publishHeld(ctx context.Context) {
+	if a.onPod() {
+		return // the pod does
+	}
 	h, ok := a.svc.Holding()
 	if !ok || !h.Due(time.Now()) {
 		return

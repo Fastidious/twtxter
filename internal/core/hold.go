@@ -38,8 +38,8 @@ func (s *Service) Holding() (Hold, bool) {
 	s.holdMu.Lock()
 	defer s.holdMu.Unlock()
 	h := s.loadHold()
-	if h == nil {
-		return Hold{}, false
+	if h == nil || s.Pod != nil && h.Due(time.Now()) {
+		return Hold{}, false // a pod publishes by itself, on time
 	}
 	return *h, true
 }

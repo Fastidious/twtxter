@@ -45,6 +45,9 @@ var ErrEmpty = errors.New("nothing to post")
 // Every save also stamps "# client = twtxter/<version>", so the field names
 // the version that last wrote the feed and follows each upgrade.
 func (s *Service) mutate(fn func(ff *twtxt.FeedFile) (Change, error)) (Change, error) {
+	if s.Pod != nil {
+		return Change{}, errors.New("your feed is on " + s.Pod.Host() + ": change that there")
+	}
 	s.ownMu.Lock()
 	defer s.ownMu.Unlock()
 	// Only setup creates the feed file. Writing one from nothing here would
@@ -78,6 +81,9 @@ func (s *Service) Post(ctx context.Context, text string) (Change, error) {
 	text = twtxt.SanitizeText(text)
 	if text == "" {
 		return Change{}, ErrEmpty
+	}
+	if s.Pod != nil {
+		return s.podPost(ctx, text)
 	}
 	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
 		now := time.Now()
@@ -133,6 +139,9 @@ func (s *Service) Edit(ctx context.Context, hash, text string, keepTimestamp boo
 	if text == "" {
 		return Change{}, ErrEmpty
 	}
+	if s.Pod != nil {
+		return s.podEdit(ctx, hash, text)
+	}
 	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
 		hashURL := s.OwnHashURL(ff)
 		i, _, ok := ff.FindTwt(hashURL, hash)
@@ -152,6 +161,9 @@ func (s *Service) Edit(ctx context.Context, hash, text string, keepTimestamp boo
 
 // Delete removes one of your twts.
 func (s *Service) Delete(ctx context.Context, hash string) (Change, error) {
+	if s.Pod != nil {
+		return s.podDelete(ctx, hash)
+	}
 	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
 		i, _, ok := ff.FindTwt(s.OwnHashURL(ff), hash)
 		if !ok {
@@ -177,6 +189,9 @@ func (s *Service) Follow(ctx context.Context, nick, url string) (Change, error) 
 	if !fetch.Supported(url) {
 		return Change{}, fmt.Errorf("feed URL must start with https://, http://, gemini:// or gopher://")
 	}
+	if s.Pod != nil {
+		return s.podFollow(ctx, nick, url)
+	}
 	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
 		if IsOwnURL(url, s.OwnURLs(ff)...) {
 			return Change{}, fmt.Errorf("that's your own feed")
@@ -197,6 +212,9 @@ func (s *Service) Follow(ctx context.Context, nick, url string) (Change, error) 
 
 // Unfollow removes a follow line from your feed.
 func (s *Service) Unfollow(ctx context.Context, url string) (Change, error) {
+	if s.Pod != nil {
+		return s.podUnfollow(ctx, url)
+	}
 	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
 		if !ff.RemoveFollow(url) {
 			return Change{}, fmt.Errorf("you don't follow %s", url)
@@ -223,6 +241,9 @@ func (s *Service) RenameFollow(ctx context.Context, f *store.Feed, nick string) 
 		return Change{}, fmt.Errorf("a nick can't be empty")
 	}
 	old := f.DisplayNick()
+	if s.Pod != nil {
+		return s.podRename(ctx, f, nick)
+	}
 	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
 		if !ff.RenameFollow(f.URL, nick) {
 			return Change{}, fmt.Errorf("%s is not in your follow list", f.URL)
@@ -269,6 +290,9 @@ type Metadata struct {
 
 // OwnMetadata reads your feed's editable metadata.
 func (s *Service) OwnMetadata() (Metadata, error) {
+	if s.Pod != nil {
+		return s.podMetadata()
+	}
 	ff, err := s.LoadOwn()
 	if err != nil {
 		return Metadata{}, err
@@ -286,6 +310,9 @@ func (s *Service) OwnMetadata() (Metadata, error) {
 
 // SetMetadata writes your feed's metadata, preserving everything else.
 func (s *Service) SetMetadata(ctx context.Context, md Metadata) (Change, error) {
+	if s.Pod != nil {
+		return s.podSetMetadata(ctx, md)
+	}
 	ch, err := s.mutate(func(ff *twtxt.FeedFile) (Change, error) {
 		// md.URLs[0] is the hash input: callers must only change it
 		// knowingly (it re-hashes every twt).
@@ -327,6 +354,10 @@ func (s *Service) RunHook(ctx context.Context, ch Change) HookResult {
 // hold (see HoldChange): it published the held twts too.
 func (s *Service) RunHookWith(ctx context.Context, hook string, timeout time.Duration, ch Change) HookResult {
 	res := HookResult{Change: ch}
+	if s.Pod != nil {
+		res.Skipped = true // the pod publishes
+		return res
+	}
 	gen := s.gen.Load()
 	hook = strings.TrimSpace(hook)
 	if hook == "" {

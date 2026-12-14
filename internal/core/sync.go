@@ -22,6 +22,11 @@ type SyncEvent struct {
 	Total   int  // feeds fetched in this run (on Done)
 	Failed  int
 	Started bool // first event of a sync run (Total = feeds due)
+
+	// On a pod: Changed says something else is different, such as a mark
+	// made on the web, and Copied how many twts the first copy has so far.
+	Changed bool
+	Copied  int
 }
 
 // incomingFrom computes hashes, subjects and mentions for parsed twts.
@@ -47,6 +52,9 @@ func incomingFrom(f *twtxt.Feed, hashURL string) []store.IncomingTwt {
 // SyncOwn loads the local feed file into the store and reconciles the follow
 // list stored in it with the feeds table.
 func (s *Service) SyncOwn(ctx context.Context) ([]int64, error) {
+	if s.Pod != nil {
+		return nil, nil
+	}
 	s.ownMu.Lock()
 	ff, err := s.LoadOwn()
 	s.ownMu.Unlock()
@@ -124,9 +132,14 @@ func (s *Service) SyncOwn(ctx context.Context) ([]int64, error) {
 }
 
 // Sync fetches due feeds and streams progress on events (closed when done).
-// With force, every followed feed is fetched regardless of schedule.
+// With force, every followed feed is fetched regardless of schedule. On a
+// pod, it tells the pod what was marked here and copies what changed there.
 func (s *Service) Sync(ctx context.Context, force bool, events chan<- SyncEvent) {
 	defer close(events)
+	if s.Pod != nil {
+		s.syncPod(ctx, events)
+		return
+	}
 	if !s.syncMu.TryLock() {
 		events <- SyncEvent{Done: true}
 		return
@@ -358,6 +371,9 @@ func (s *Service) markBacklogRead(ids []int64) {
 // PeekNow fetches a feed you don't follow right away (anonymous UA). Used
 // for discovery and to fill gaps in threads.
 func (s *Service) PeekNow(ctx context.Context, url string) (*store.Feed, error) {
+	if s.Pod != nil {
+		return s.podPeek(ctx, url)
+	}
 	// Another URL of your feed or one you follow: use that feed rather than
 	// fetching a second copy.
 	if feeds, err := s.Store.Feeds(store.KindOwn, store.KindFollow); err == nil {
@@ -404,6 +420,9 @@ func (s *Service) LoadArchive(ctx context.Context, feedID int64) (added int, mor
 		return 0, false, err
 	}
 	key := fmt.Sprintf("archive-next:%d", f.ID)
+	if s.Pod != nil {
+		return s.podArchive(ctx, f, key)
+	}
 	next := s.Store.Get(key)
 	if next == "-" {
 		return 0, false, nil
@@ -451,7 +470,12 @@ func (s *Service) LoadArchive(ctx context.Context, feedID int64) (added int, mor
 
 // HasArchive reports whether a feed has archives that haven't been loaded.
 func (s *Service) HasArchive(f *store.Feed) bool {
-	if _, ok := f.Meta.Prev(); !ok {
+	if s.Pod != nil {
+		// All of a feed on the pod is there already.
+		if !f.Archives || f.OnPod {
+			return false
+		}
+	} else if _, ok := f.Meta.Prev(); !ok {
 		return false
 	}
 	return s.Store.Get(fmt.Sprintf("archive-next:%d", f.ID)) != "-"

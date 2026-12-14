@@ -37,6 +37,13 @@ type Me struct {
 	FeedFile string `toml:"feed_file"`
 }
 
+// Pod is the account on a twtxter-web pod that twtxter is connected to, in
+// place of the local feed: your twts, follows and marks are the pod's.
+type Pod struct {
+	URL  string `toml:"url"`
+	Nick string `toml:"nick"`
+}
+
 type Publish struct {
 	Hook    string   `toml:"hook"`
 	Timeout Duration `toml:"timeout"`
@@ -119,9 +126,23 @@ type Filter struct {
 // Regexp returns the compiled pattern of a regex filter.
 func (f *Filter) Regexp() *regexp.Regexp { return f.re }
 
+func (f *Filter) compile() (err error) {
+	if f.Kind == "regex" {
+		f.re, err = regexp.Compile(f.Value)
+	}
+	return err
+}
+
+// NewFilter is a filter that doesn't come from the config file.
+func NewFilter(kind, value, action string) (Filter, error) {
+	f := Filter{Kind: kind, Value: value, Action: action}
+	return f, f.compile()
+}
+
 // Config is the complete configuration.
 type Config struct {
 	Me        Me                  `toml:"me"`
+	Pod       Pod                 `toml:"pod"`
 	Publish   Publish             `toml:"publish"`
 	Sync      Sync                `toml:"sync"`
 	UI        UI                  `toml:"ui"`
@@ -337,12 +358,10 @@ func (c *Config) validate() []string {
 			w = append(w, fmt.Sprintf("%s: filter action %q must be hide or dim", c.Path, f.Action))
 			continue
 		case f.Kind == "regex":
-			re, err := regexp.Compile(f.Value)
-			if err != nil {
+			if err := f.compile(); err != nil {
 				w = append(w, fmt.Sprintf("%s: bad filter regex %q: %v", c.Path, f.Value, err))
 				continue
 			}
-			f.re = re
 		}
 		kept = append(kept, f)
 	}
@@ -363,7 +382,24 @@ func ExpandHome(p string) string {
 	return p
 }
 
-// Configured reports whether the identity section is complete.
-func (c *Config) Configured() bool {
+// Configured reports whether there's an account to use: a local feed, with
+// its identity section complete, or one on a pod.
+func (c *Config) Configured() bool { return c.OnPod() || c.HasLocal() }
+
+// HasLocal reports whether the identity section of a local feed is
+// complete.
+func (c *Config) HasLocal() bool {
 	return c.Me.Nick != "" && c.Me.URL != "" && c.Me.FeedFile != ""
+}
+
+// OnPod reports whether twtxter is connected to an account on a pod.
+func (c *Config) OnPod() bool { return c.Pod.URL != "" && c.Pod.Nick != "" }
+
+// UsePod makes the configuration the pod account's, in memory: no feed
+// file, publish command or archiving is left in it, so nothing can touch
+// or publish the local feed while connected.
+func (c *Config) UsePod(feedURL string) {
+	c.Me = Me{Nick: c.Pod.Nick, URL: feedURL}
+	c.Publish = Default().Publish
+	c.Archive.Enabled = false
 }

@@ -85,7 +85,9 @@ func (a *App) onImported(msg importedMsg) tea.Cmd {
 	case k > 1:
 		text += fmt.Sprintf(" You follow the other %d already.", k)
 	}
-	text += "\n\nThey go into your feed's follow list, published with it."
+	if !a.onPod() {
+		text += "\n\nThey go into your feed's follow list, published with it."
+	}
 	fresh := msg.fresh
 	return a.confirm(fmt.Sprintf("Follow %d %s?", n, plural(n, "feed", "feeds")), text, "Follow", func() tea.Cmd {
 		return a.runChange(func(ctx context.Context) (core.Change, error) { return a.svc.FollowMany(ctx, fresh) })

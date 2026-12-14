@@ -25,6 +25,14 @@ type Index struct {
 	OwnHashes map[string]bool
 	OwnFeedID int64
 
+	// OnPod: the account is on a pod, which the Pod view is of. Copying:
+	// the first copy of it is still under way.
+	OnPod   bool
+	Copying bool
+	// suggested are the pod's suggestions, which stand in for those of the
+	// follow graph: the pod is the one that reads it.
+	suggested []*Suggestion
+
 	// group maps every normalized URL a feed is known by to its identity:
 	// feeds sharing a URL (http and https, a mirror) are one feed. groupURL
 	// is each identity's main URL, and groupFollowed whether you follow it.
@@ -48,6 +56,9 @@ type Index struct {
 
 // BuildIndex loads the store into a new Index.
 func (s *Service) BuildIndex() (*Index, error) {
+	// Read first: an index of a copy that finished meanwhile says it
+	// hasn't, and the next one tells.
+	copying := s.copying()
 	twts, err := s.Store.AllTwts()
 	if err != nil {
 		return nil, err
@@ -72,18 +83,28 @@ func (s *Service) BuildIndex() (*Index, error) {
 		OwnURLs:    map[string]bool{},
 		OwnHashes:  map[string]bool{},
 		mutes:      mutes,
-		filters:    s.Cfg.Filters,
+		filters:    s.filters(),
 		hideBot:    s.Cfg.UI.HideBots,
 		docs:       map[int64]*twtxt.Doc{},
 		mentionsMe: map[int64]bool{},
 		roots:      map[int64]string{},
 		group:      map[string]int{},
 		byNick:     map[string][]int{},
+		Copying:    copying,
+		OnPod:      s.Pod != nil,
 	}
 	for _, u := range s.OwnURLs(ff) {
 		ix.OwnURLs[u] = true
 	}
 	ix.indexFeeds(feeds)
+	if s.Pod != nil {
+		if own := ix.Feeds[ix.OwnFeedID]; own != nil {
+			for _, u := range feedURLs(own) {
+				ix.OwnURLs[u] = true
+			}
+		}
+		ix.suggested = s.podSuggestions(ix)
+	}
 	for _, t := range twts {
 		ix.ByHash[t.Hash] = append(ix.ByHash[t.Hash], t)
 		ix.ByID[t.ID] = t
@@ -262,6 +283,19 @@ func (ix *Index) Timeline() []*store.Twt {
 	var out []*store.Twt
 	for _, t := range ix.All {
 		if (t.FeedKind == store.KindFollow || t.FeedKind == store.KindOwn) && ix.visible(t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// Pod returns the current twts of everyone with an account on the pod,
+// followed or not, yours included, newest first. Those you don't follow
+// stay out of the Timeline.
+func (ix *Index) Pod() []*store.Twt {
+	var out []*store.Twt
+	for _, t := range ix.All {
+		if f := ix.Feeds[t.FeedID]; f != nil && f.OnPod && ix.visible(t) {
 			out = append(out, t)
 		}
 	}
@@ -502,6 +536,9 @@ type Suggestion struct {
 
 // Suggestions ranks feeds that your follows follow but you don't.
 func (ix *Index) Suggestions() []*Suggestion {
+	if ix.OnPod {
+		return ix.suggested
+	}
 	by := map[string]*Suggestion{}
 	nicks := map[string]map[string]int{}
 	for _, f := range ix.Feeds {

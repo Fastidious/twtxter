@@ -13,6 +13,7 @@ import (
 
 	"git.mills.io/fastidious/twtxter/fetch"
 	"git.mills.io/fastidious/twtxter/internal/config"
+	"git.mills.io/fastidious/twtxter/internal/pod"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/twtxt"
 )
@@ -23,6 +24,13 @@ type Service struct {
 	Store   *store.Store
 	Fetcher *fetch.Fetcher
 	Version string
+
+	// Pod is the pod whose account this is, nil for a local feed: your
+	// twts, follows and marks are then the pod's, and the store a copy
+	// (see podsync.go and podwrite.go).
+	Pod      *pod.Client
+	podMu    sync.Mutex // guards podState
+	podState podState
 
 	ownMu   sync.Mutex // serializes edits of the local feed file
 	syncMu  sync.Mutex // one sync at a time
@@ -57,14 +65,21 @@ func New(cfg *config.Config, st *store.Store, version string) *Service {
 
 // FollowerUA is the identifying User-Agent used for feeds you follow.
 func (s *Service) FollowerUA() string {
+	if s.Pod != nil {
+		return s.AnonymousUA() // the pod is the one that follows
+	}
 	return twtxt.FollowerUserAgent(s.Version, s.Cfg.Me.URL, s.Cfg.Me.Nick)
 }
 
 // AnonymousUA is used for peeks at feeds you don't follow.
 func (s *Service) AnonymousUA() string { return twtxt.AnonymousUserAgent(s.Version) }
 
-// LoadOwn reads the local feed file. A missing file yields an empty feed.
+// LoadOwn reads the local feed file. A missing file yields an empty feed,
+// and so does an account on a pod, which keeps its own.
 func (s *Service) LoadOwn() (*twtxt.FeedFile, error) {
+	if s.Pod != nil {
+		return &twtxt.FeedFile{}, nil
+	}
 	b, err := os.ReadFile(s.Cfg.Me.FeedFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return &twtxt.FeedFile{}, nil
@@ -77,6 +92,9 @@ func (s *Service) LoadOwn() (*twtxt.FeedFile, error) {
 
 // OwnModTime returns the local feed file's modification time.
 func (s *Service) OwnModTime() time.Time {
+	if s.Pod != nil {
+		return time.Time{}
+	}
 	st, err := os.Stat(s.Cfg.Me.FeedFile)
 	if err != nil {
 		return time.Time{}

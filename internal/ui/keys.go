@@ -57,6 +57,7 @@ const (
 	ActView5       Action = "view_discover"
 	ActView6       Action = "view_feeds"
 	ActView7       Action = "view_me"
+	ActView8       Action = "view_pod"
 	ActFollowURL   Action = "follow_url"
 	ActMetadata    Action = "edit_metadata"
 	ActRetryHook   Action = "retry_publish"
@@ -67,6 +68,8 @@ const (
 	ActSyncCfg     Action = "sync_settings"
 	ActBackground  Action = "background"
 	ActImport      Action = "import_follows"
+	ActConnect     Action = "connect_pod"
+	ActDisconnect  Action = "disconnect_pod"
 )
 
 type binding struct {
@@ -122,6 +125,7 @@ var defaultBindings = []binding{
 	{ActView5, []string{"5"}, "discover", "View"},
 	{ActView6, []string{"6"}, "feeds", "View"},
 	{ActView7, []string{"7"}, "your feed", "View"},
+	{ActView8, []string{"8"}, "everyone on the pod", "View"},
 
 	{ActPalette, []string{"ctrl+p", ":"}, "command palette", "App"},
 	{ActRefresh, []string{"ctrl+r", "f5"}, "refresh feeds", "App"},
@@ -134,6 +138,8 @@ var defaultBindings = []binding{
 	{ActLoadArchive, []string{"L"}, "load archived twts of feed", "App"},
 	{ActPublishCfg, nil, "publishing settings", "App"},
 	{ActSyncCfg, nil, "sync settings: how often feeds are fetched", "App"},
+	{ActConnect, nil, "connect to an account on a pod", "App"},
+	{ActDisconnect, nil, "disconnect from the pod", "App"},
 	{ActBackground, []string{"ctrl+z"}, "hide, keep syncing in the background", "App"},
 	{ActHelp, []string{"?"}, "help", "App"},
 	{ActQuit, []string{"q", "ctrl+c"}, "quit", "App"},
@@ -231,11 +237,12 @@ func (km *Keymap) First(a Action) string {
 	return ""
 }
 
-// Help returns the bindings grouped for the help screen.
-func (km *Keymap) Help() (groups []string, by map[string][]binding) {
+// Help returns the bindings grouped for the help screen, without those of
+// actions that don't apply.
+func (km *Keymap) Help(applies func(Action) bool) (groups []string, by map[string][]binding) {
 	by = map[string][]binding{}
 	for _, b := range km.bindings {
-		if len(b.keys) == 0 {
+		if len(b.keys) == 0 || !applies(b.action) {
 			continue
 		}
 		if _, ok := by[b.group]; !ok {

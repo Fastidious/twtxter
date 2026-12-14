@@ -31,6 +31,16 @@ func (a *App) buildItems() []item {
 	}
 	var items []item
 	switch a.view.kind {
+	case vPod:
+		ts := ix.Pod()
+		if a.grouped {
+			items = convs(ix.Group(ts))
+		} else {
+			items = a.insertDivider(twts(ts), ts)
+		}
+		if len(items) == 0 {
+			items = []item{a.nothingYet("What everyone with an account on the pod writes shows up here, whether you follow them or not.")}
+		}
 	case vTimeline:
 		tl := ix.Timeline()
 		if a.grouped {
@@ -46,7 +56,9 @@ func (a *App) buildItems() []item {
 					follows++
 				}
 			}
-			if follows == 0 {
+			if ix.Copying {
+				items = []item{a.nothingYet("")}
+			} else if follows == 0 {
 				items = []item{emptyItem{"You don't follow anyone yet.", fmt.Sprintf("Press %s to follow a feed URL, or %s to discover feeds.", a.keys.Keys(ActFollowURL), a.keys.Keys(ActView5))}}
 			} else if a.syncing {
 				items = []item{emptyItem{"Fetching feeds…", ""}}
@@ -118,6 +130,17 @@ func (a *App) buildItems() []item {
 	return items
 }
 
+// nothingYet says why a view of a pod's twts is empty.
+func (a *App) nothingYet(hint string) emptyItem {
+	if a.ix.Copying {
+		if st, _ := a.svc.PodStatus(); st != core.PodOnline {
+			return emptyItem{"Your account isn't copied yet.", "It will be once " + a.svc.Pod.Host() + " can be reached."}
+		}
+		return emptyItem{"Copying your account from " + a.svc.Pod.Host() + "…", ""}
+	}
+	return emptyItem{"Nothing here yet.", hint}
+}
+
 func needsAttention(f *store.Feed) bool {
 	return f.Error != "" || needsReview(f)
 }
@@ -173,6 +196,9 @@ func (a *App) setView(v view, push bool) tea.Cmd {
 	cmd := a.syncThread()
 	if v.kind == vDiscover && !a.discoverPeek && a.cfg.Discovery.Peek {
 		cmd = tea.Batch(cmd, a.peekSuggestions())
+	}
+	if v.kind == vFeed {
+		cmd = tea.Batch(cmd, a.fetchFeed(v.feedID))
 	}
 	return cmd
 }
@@ -344,18 +370,11 @@ func (a *App) markRead(t *store.Twt, read bool) tea.Cmd {
 		return nil
 	}
 	a.sideDirty = true
-	st := a.svc.Store
-	h := t.Hash
-	return func() tea.Msg {
-		var err error
-		if read {
-			err = st.MarkRead(h)
-		} else {
-			err = st.MarkUnread(h)
-		}
-		if err != nil {
+	svc, h := a.svc, t.Hash
+	return tea.Batch(func() tea.Msg {
+		if err := svc.MarkRead(read, h); err != nil {
 			return errMsg{err}
 		}
 		return nil
-	}
+	}, a.syncSoon())
 }

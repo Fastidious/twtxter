@@ -77,6 +77,9 @@ func (s *Service) discoverPeeks() error {
 // have never been fetched, so the Discover view can show nicks, avatars and
 // descriptions. Fetches are anonymous.
 func (s *Service) PeekSuggestions(ctx context.Context, sugg []*Suggestion, limit int) int {
+	if s.Pod != nil {
+		return s.podDiscover(ctx)
+	}
 	n := 0
 	for _, sg := range sugg {
 		if n >= limit || ctx.Err() != nil {

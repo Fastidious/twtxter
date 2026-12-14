@@ -128,13 +128,26 @@ func RunBackground(ctx context.Context, o Options, dark bool, gone func() bool) 
 func (a *App) runBackground(ctx context.Context, gone func() bool, check time.Duration) error {
 	tick := time.NewTicker(check)
 	defer tick.Stop()
+	defer a.stop()
+	a.startLive() // a pod says when there's something to sync
 	var synced time.Time
+	due := func() bool {
+		if !a.onPod() || synced.IsZero() {
+			return time.Since(synced) >= syncEvery
+		}
+		select {
+		case <-a.live:
+			return true
+		default:
+			return time.Since(synced) >= syncEvery && a.svc.PodDue(time.Now())
+		}
+	}
 	for {
 		if gone() {
 			return nil
 		}
 		a.publishHeld(ctx)
-		if time.Since(synced) >= syncEvery {
+		if due() {
 			synced = time.Now()
 			a.now = synced
 			if a.syncOnce(ctx) && ctx.Err() == nil {
@@ -148,6 +161,12 @@ func (a *App) runBackground(ctx context.Context, gone func() bool, check time.Du
 					_ = st.Set(keyAwayNew, strconv.Itoa(a.bgNew))
 					_ = st.Set(keyAwayMentions, strconv.Itoa(a.bgMentions))
 				}
+			}
+		}
+		if a.onPod() {
+			if st, _ := a.svc.PodStatus(); st == core.PodLost {
+				a.printOut("\r\n" + a.st.err.Render("[twtxter] "+a.svc.Pod.Host()+" disconnected this app. Run twtxter to connect again.") + "\r\n")
+				return nil
 			}
 		}
 		select {

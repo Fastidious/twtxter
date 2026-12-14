@@ -50,6 +50,13 @@ type Feed struct {
 	TwtCount        int
 	LastTwt         time.Time
 	Unread          int
+
+	// Of a feed copied from a pod (see podstore.go): the pod's number for
+	// it, whether someone on the pod writes it, and whether it has
+	// archives the pod can load.
+	PodID    int64
+	OnPod    bool
+	Archives bool
 }
 
 // DisplayNick is the best name to show for the feed.
@@ -212,6 +219,23 @@ var migrations = []string{
 	// Replies in conversation sit at the top level again, so nothing needs
 	// to know which twt each of yours answers.
 	`DROP TABLE reply_to`,
+	// An account on a pod, copied (see podstore.go). whole: every twt the
+	// pod has of the feed is here, and page is where its last page ended.
+	// outbox holds the marks the pod hasn't been told yet, the last of each.
+	`ALTER TABLE feeds ADD COLUMN pod_id INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE feeds ADD COLUMN on_pod INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE feeds ADD COLUMN archives INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE feeds ADD COLUMN whole INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE feeds ADD COLUMN page TEXT NOT NULL DEFAULT '';
+	CREATE UNIQUE INDEX feeds_pod ON feeds(pod_id) WHERE pod_id != 0;
+	ALTER TABLE twts ADD COLUMN held INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE outbox (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		kind TEXT NOT NULL,
+		key TEXT NOT NULL,
+		is_on INTEGER NOT NULL,
+		UNIQUE (kind, key)
+	);`,
 }
 
 func (s *Store) migrate() error {
@@ -254,14 +278,16 @@ func fromUnix(n int64) time.Time {
 }
 
 const feedCols = `f.id, f.url, f.kind, f.nick, f.meta_nick, f.hash_url, f.meta, f.etag, f.last_modified,
-	f.last_fetch, f.last_ok, f.status, f.error, f.next_fetch, f.failures, f.pending_redirect, f.nick_change, f.cert_change`
+	f.last_fetch, f.last_ok, f.status, f.error, f.next_fetch, f.failures, f.pending_redirect, f.nick_change, f.cert_change,
+	f.pod_id, f.on_pod, f.archives`
 
 func scanFeed(sc interface{ Scan(...any) error }, extra ...any) (*Feed, error) {
 	var f Feed
 	var meta string
 	var lastFetch, lastOK, next int64
 	dest := []any{&f.ID, &f.URL, &f.Kind, &f.Nick, &f.MetaNick, &f.HashURL, &meta, &f.ETag, &f.LastModified,
-		&lastFetch, &lastOK, &f.Status, &f.Error, &next, &f.Failures, &f.PendingRedirect, &f.NickChange, &f.CertChange}
+		&lastFetch, &lastOK, &f.Status, &f.Error, &next, &f.Failures, &f.PendingRedirect, &f.NickChange, &f.CertChange,
+		&f.PodID, &f.OnPod, &f.Archives}
 	if err := sc.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
@@ -633,17 +659,14 @@ func (s *Store) MarkAllRead(kinds ...FeedKind) error {
 	return err
 }
 
-// ToggleBookmark flips the bookmark on a twt and returns the new state.
-func (s *Store) ToggleBookmark(hash string) (bool, error) {
-	r, err := s.db.Exec(`DELETE FROM bookmarks WHERE hash = ?`, hash)
-	if err != nil {
-		return false, err
+// SetBookmark bookmarks a twt, or takes its bookmark off.
+func (s *Store) SetBookmark(hash string, on bool) error {
+	q := `DELETE FROM bookmarks WHERE hash = ?1 AND ?2 > 0`
+	if on {
+		q = `INSERT OR IGNORE INTO bookmarks(hash, at) VALUES (?1, ?2)`
 	}
-	if n, _ := r.RowsAffected(); n > 0 {
-		return false, nil
-	}
-	_, err = s.db.Exec(`INSERT INTO bookmarks(hash, at) VALUES (?, ?)`, hash, unix(time.Now()))
-	return err == nil, err
+	_, err := s.db.Exec(q, hash, unix(time.Now()))
+	return err
 }
 
 // Mute kinds.
@@ -693,9 +716,11 @@ func (s *Store) Get(key string) string {
 
 // Set writes a kv value.
 func (s *Store) Set(key, value string) error {
-	_, err := s.db.Exec(`INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	_, err := s.db.Exec(setKV, key, value)
 	return err
 }
+
+const setKV = `INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`
 
 // ErrNotFound is returned when a lookup finds nothing.
 var ErrNotFound = errors.New("not found")

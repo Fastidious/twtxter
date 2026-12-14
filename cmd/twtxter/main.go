@@ -23,6 +23,7 @@ import (
 	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
 	"git.mills.io/fastidious/twtxter/internal/media"
+	"git.mills.io/fastidious/twtxter/internal/pod"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/ui"
 )
@@ -124,37 +125,84 @@ func run() error {
 		defer f.Close()
 	}
 
-	cfg, warnings, err := config.Load(paths.ConfigFile)
 	if t, ok := background.FromEnv(); ok {
+		cfg, _, err := config.Load(paths.ConfigFile)
 		if err != nil || !cfg.Configured() {
 			return err
 		}
 		return runBackground(cfg, paths, t)
 	}
+	// Connecting to a pod, or disconnecting, opens the other account.
 	var notes []string
+	for {
+		note, again, err := open(paths, *debug, notes)
+		if err != nil || !again {
+			return err
+		}
+		notes = []string{note}
+	}
+}
+
+// openAccount opens the account the configuration names, the local feed or
+// one on a pod, each with a database of its own.
+func openAccount(cfg *config.Config, paths config.Paths) (*core.Service, *store.Store, error) {
+	if !cfg.OnPod() {
+		st, err := store.Open(filepath.Join(paths.DataDir, "twtxter.db"))
+		if err != nil {
+			return nil, nil, fmt.Errorf("opening database: %w", err)
+		}
+		return core.New(cfg, st, version), st, nil
+	}
+	address, err := pod.Address(cfg.Pod.URL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: [pod] url: %w", cfg.Path, err)
+	}
+	cfg.Pod.URL = address
+	home := pod.HomeOf(paths.DataDir, address, cfg.Pod.Nick)
+	if err := os.MkdirAll(filepath.Dir(home.DB()), 0o700); err != nil {
+		return nil, nil, err
+	}
+	token, err := home.Token()
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := store.Open(home.DB())
+	if err != nil {
+		return nil, nil, fmt.Errorf("opening database: %w", err)
+	}
+	return core.NewOnPod(cfg, st, pod.New(address, token, version), version), st, nil
+}
+
+// open shows the interface for the configured account, setting one up
+// first if there's none. again reports that it quit to open another, note
+// what to say there.
+func open(paths config.Paths, debug bool, notes []string) (note string, again bool, err error) {
+	cfg, warnings, err := config.Load(paths.ConfigFile)
 	switch {
 	case errors.Is(err, config.ErrNotExist) || err == nil && !cfg.Configured():
-		cfg, notes, err = ui.RunSetup(paths, version)
+		var found []string
+		cfg, found, err = ui.RunSetup(paths, version)
 		if err != nil {
-			return err
+			return "", false, err
 		}
 		if cfg == nil {
 			fmt.Println("Setup cancelled. Run twtxter again when you're ready.")
-			return nil
+			return "", false, nil
 		}
+		notes = append(notes, found...)
 	case err != nil:
-		return err
+		return "", false, err
 	}
 	// A feed file that went missing is fetched back from where it's
 	// published, never replaced by an empty one.
-	if _, err := os.Stat(cfg.Me.FeedFile); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(cfg.Me.FeedFile); !cfg.OnPod() && errors.Is(err, os.ErrNotExist) {
 		restored, ok, err := ui.RunRecover(cfg, version)
 		if err != nil {
-			return err
+			return "", false, err
 		}
 		if !ok {
 			fmt.Println("twtxter needs your feed file to start. Run twtxter again when you're ready.")
-			return nil
+			return "", false, nil
 		}
 		notes = append(notes, restored...)
 	}
@@ -164,16 +212,15 @@ func run() error {
 		warnings = append(warnings, err.Error())
 	}
 
-	st, err := store.Open(filepath.Join(paths.DataDir, "twtxter.db"))
+	svc, st, err := openAccount(cfg, paths)
 	if err != nil {
-		return fmt.Errorf("opening database: %w", err)
+		return "", false, err
 	}
 	defer st.Close()
 
 	caps := media.Probe(cfg.Images.Protocol)
 	log.Printf("terminal %q: inline=%s overlay=%s cell=%dx%d tmux=%v", caps.Term, caps.Inline, caps.Overlay, caps.CellW, caps.CellH, caps.Tmux)
 
-	svc := core.New(cfg, st, version)
 	app := ui.New(ui.Options{
 		Service:  svc,
 		Config:   cfg,
@@ -181,18 +228,21 @@ func run() error {
 		Caps:     caps,
 		Version:  version,
 		Commit:   commit(),
-		Warnings: append(warnings, notes...),
+		Warnings: warnings,
+		Notes:    notes,
 		Hide: func(t background.Terminal) error {
-			return hide(paths, *debug, t)
+			return hide(paths, debug, t)
 		},
 	})
 	p := tea.NewProgram(app)
 	_, err = p.Run()
+	app.Close()
 	_ = st.Set("session_end", time.Now().Format(time.RFC3339))
 	if err == nil && app.Hidden() {
 		fmt.Println("twtxter keeps syncing in the background: run twtxter to open it.")
 	}
-	return err
+	note, again = app.Switched()
+	return note, again && err == nil, err
 }
 
 // hide starts the twtxter that keeps syncing in this terminal once the
@@ -245,15 +295,15 @@ func runBackground(cfg *config.Config, paths config.Paths, t background.Terminal
 	// Let the interface that started us finish quitting.
 	background.WaitParent(5 * time.Second)
 
-	st, err := store.Open(filepath.Join(paths.DataDir, "twtxter.db"))
+	svc, st, err := openAccount(cfg, paths)
 	if err != nil {
-		return fmt.Errorf("opening database: %w", err)
+		return err
 	}
 	defer st.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer stop()
 	o := ui.Options{
-		Service: core.New(cfg, st, version),
+		Service: svc,
 		Config:  cfg,
 		Paths:   paths,
 		Caps:    media.Caps{Term: t.Term, Tmux: t.Tmux},
