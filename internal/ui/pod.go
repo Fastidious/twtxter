@@ -192,7 +192,7 @@ func (a *App) podStatus() string {
 	case a.ix.Copying:
 		what := " copying your account"
 		if a.copied > 0 {
-			what += fmt.Sprintf(" · %d twts", a.copied)
+			what += fmt.Sprintf(" · %d %s", a.copied, plural(a.copied, "twt", "twts"))
 		}
 		return st.accent.Render(a.spinner()) + st.muted.Render(what)
 	case a.syncAsked:

@@ -255,7 +255,8 @@ func (a *App) profileCard(f *store.Feed, width int, sel bool) string {
 	} else if fl := f.Meta.Follows(); len(fl) > 0 {
 		facts = append(facts, fmt.Sprintf("following %d", len(fl)))
 	}
-	facts = append(facts, fmt.Sprintf("%d twts", len(a.ix.FeedTwts(f.ID))))
+	n := len(a.ix.FeedTwts(f.ID))
+	facts = append(facts, fmt.Sprintf("%d %s", n, plural(n, "twt", "twts")))
 	if r, ok := f.Meta.Refresh(); ok && !a.onPod() {
 		facts = append(facts, "refresh "+r.String())
 	}
