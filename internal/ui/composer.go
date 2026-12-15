@@ -55,13 +55,14 @@ type composer struct {
 	unsent  bool   // the pod didn't get it (see App.send)
 	replace bool   // unsent: waiting to hear if it may replace the draft there is
 
-	// prefix is the reply addressing — "(#hash) @<nick url> " — kept out of
-	// the text box and prepended when sending. An edit's is the subject
-	// alone (see twtxt.SplitEdit): its box shows the mentions.
+	// prefix is the subject of a reply or an edit — "(#hash)" — kept out
+	// of the text box and put back when sending (see twtxt.JoinEdit). The
+	// box shows the mentions, so a reply can start "@nick, …".
 	prefix string
-	// quote is the quote of the twt replied to that the box started with
-	// (see core.ReplyQuote): a reply that is still only that is empty.
-	quote string
+	// start is what a reply's box started with, trimmed: the mention of
+	// whom it answers and any quote of the twt (see openReply). A reply
+	// that is still only that is empty.
+	start string
 	// mentions maps the short "@nick" forms shown in the box to feed URLs,
 	// so they expand to "@<nick url>" on send even when nicks are ambiguous.
 	mentions map[string]string
@@ -95,8 +96,8 @@ func (a *App) newTwtText() string {
 func (a *App) openComposer(mode composeMode, to *store.Twt, body, prefix string) tea.Cmd {
 	c := &composer{mode: mode, to: to, prefix: prefix, mentions: map[string]string{}}
 	text := c.shortenMentions(body)
-	if mode == composeReply {
-		c.quote = strings.TrimSpace(text)
+	if mode == composeReply || mode == composeBranch {
+		c.start = strings.TrimSpace(text)
 	}
 	w := min(84, a.width-6)
 	ta := textarea.New()
@@ -121,6 +122,33 @@ func (a *App) openComposer(mode composeMode, to *store.Twt, body, prefix string)
 	c.ta, c.width = ta, w
 	a.overlays = append(a.overlays, c)
 	return nil
+}
+
+// openReply opens the composer for a reply to t, in its conversation or
+// (branch) nested under it. The box starts with the mention of t's author,
+// so the reply reads on from it ("@nick, that looks great!") or below it,
+// and, in conversation, with a quote of t on the next lines (see
+// core.ReplyQuote); the subject is hidden and put back on send. A branch
+// nests under t in every client, so it needs no quote.
+func (a *App) openReply(t *store.Twt, branch bool) tea.Cmd {
+	subject, mention := twtxt.SplitEdit(core.ReplyText(a.ix, t, branch))
+	mode, quote := composeReply, core.ReplyQuote(a.ix, t)
+	if branch {
+		mode, quote = composeBranch, ""
+	}
+	body := strings.TrimRight(mention, " ")
+	if quote != "" && body != "" {
+		body += "\n" + quote
+	} else if quote != "" {
+		body = quote
+	}
+	return a.openComposer(mode, t, body, subject)
+}
+
+// untouched reports whether a reply's box still holds only what it started
+// with: there's nothing of the reply in it yet.
+func (c *composer) untouched() bool {
+	return c.start != "" && strings.TrimSpace(c.ta.Value()) == c.start
 }
 
 var (
@@ -373,8 +401,11 @@ func (c *composer) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 			}
 			return true, nil
 		case "ctrl+s", "ctrl+enter", "alt+enter":
-			if c.quote != "" && strings.TrimSpace(c.ta.Value()) == c.quote {
-				return false, a.toast(toastInfo, "Write your reply below the quote")
+			if c.untouched() {
+				if strings.Contains("\n"+c.start, "\n>") {
+					return false, a.toast(toastInfo, "Write your reply below the quote")
+				}
+				return false, a.toast(toastInfo, "Nothing to post")
 			}
 			if c.mode == composeEdit && a.ix.ReplyCount(c.to.Hash) > 0 {
 				c.confirm = true
@@ -439,13 +470,11 @@ func (c *composer) editor() tea.Cmd {
 	})
 }
 
+// finalText is the twt the box makes: the box shows all of it but the
+// subject, a reply's mentions included.
 func (c *composer) finalText(a *App) string {
 	text := a.expandMentions(c.ta.Value(), c.mentions)
-	if c.mode == composeEdit {
-		// The box shows all but the subject: a reply's mentions too.
-		return twtxt.SanitizeText(twtxt.JoinEdit(c.prefix, text))
-	}
-	return twtxt.SanitizeText(twtxt.JoinAddressing(c.prefix, text))
+	return twtxt.SanitizeText(twtxt.JoinEdit(c.prefix, text))
 }
 
 // draftText is what's kept as a draft, or nothing when the box is empty.
@@ -456,7 +485,7 @@ func (c *composer) draftText(a *App) string {
 	switch {
 	case c.mode == composeNew:
 		return a.expandMentions(c.ta.Value(), c.mentions)
-	case strings.TrimSpace(c.ta.Value()) == "":
+	case strings.TrimSpace(c.ta.Value()) == "", c.untouched():
 		return ""
 	}
 	return c.finalText(a)

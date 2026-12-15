@@ -263,6 +263,8 @@ func itoa(n int) string {
 	return strings.TrimSpace(strings.Replace(time.Duration(n).String(), "ns", "", 1))
 }
 
+// A reply's box hides the subject but shows the mention of whom it
+// answers, so the reply can read on from it.
 func TestReplyComposerHidesAddressing(t *testing.T) {
 	h := newHarness(t, media.ProtoIdenticon)
 	h.size(160, 48)
@@ -276,22 +278,29 @@ func TestReplyComposerHidesAddressing(t *testing.T) {
 	if root == nil {
 		t.Fatal("root twt not found")
 	}
-	h.app.openComposer(composeReply, root, "", core.ReplyText(h.app.ix, root, false))
+	h.app.openReply(root, false)
 	c := h.app.overlays[len(h.app.overlays)-1].(*composer)
-	if c.ta.Value() != "" {
-		t.Fatalf("reply box should start empty, got %q", c.ta.Value())
+	if c.ta.Value() != "@prologic" {
+		t.Fatalf("reply box should start with the mention, got %q", c.ta.Value())
 	}
 	if strings.Contains(ansi.Strip(h.app.View().Content), "(#"+root.Hash) {
 		t.Errorf("subject hash visible in the composer")
 	}
-	for _, r := range "Great news @prol" {
+	h.app.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if h.app.overlays[len(h.app.overlays)-1] != c {
+		t.Fatalf("a reply that is only the mention was sent")
+	}
+	if got := c.draftText(h.app); got != "" {
+		t.Errorf("a reply that is only the mention keeps the draft %q", got)
+	}
+	for _, r := range " Great news @prol" {
 		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
 	if len(c.sugg) == 0 {
 		t.Fatalf("no @-suggestions for @prol")
 	}
 	h.app.Update(tea.KeyPressMsg{Code: tea.KeyTab})
-	if got := c.ta.Value(); got != "Great news @prologic " {
+	if got := c.ta.Value(); got != "@prologic Great news @prologic " {
 		t.Errorf("autocomplete inserted %q, want a short @nick", got)
 	}
 	h.dump("reply-composer")
@@ -299,6 +308,31 @@ func TestReplyComposerHidesAddressing(t *testing.T) {
 	want := "(#" + root.Hash + ") @<prologic " + root.FeedURL + "> Great news @<prologic " + root.FeedURL + ">"
 	if final != want {
 		t.Errorf("final text\n got %q\nwant %q", final, want)
+	}
+	h.key("esc")
+
+	// The reply reads on from the mention, and its preview keeps it.
+	h.app.openReply(root, false)
+	c = h.app.overlays[len(h.app.overlays)-1].(*composer)
+	for _, r := range ", that looks great!" {
+		h.app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	final = c.finalText(h.app)
+	if want := "(#" + root.Hash + ") @<prologic " + root.FeedURL + ">, that looks great!"; final != want {
+		t.Errorf("final text\n got %q\nwant %q", final, want)
+	}
+	sent := &store.Twt{ID: -103, Hash: "previewtest3", Subject: root.Hash, Text: final, FeedURL: h.app.cfg.Me.URL}
+	if got, want := h.app.snippet(sent), "@prologic, that looks great!"; got != want {
+		t.Errorf("preview of the reply = %q, want %q", got, want)
+	}
+	h.key("esc")
+
+	// Deleting the mention leaves a reply that mentions nobody.
+	h.app.openReply(root, false)
+	c = h.app.overlays[len(h.app.overlays)-1].(*composer)
+	c.ta.SetValue("Just a thought")
+	if want := "(#" + root.Hash + ") Just a thought"; c.finalText(h.app) != want {
+		t.Errorf("final text\n got %q\nwant %q", c.finalText(h.app), want)
 	}
 	h.key("esc")
 
@@ -343,8 +377,10 @@ func TestReplyQuotesTheTwt(t *testing.T) {
 	h.app.do(ActReply)
 	c := h.app.overlays[len(h.app.overlays)-1].(*composer)
 	quote := core.ReplyQuote(h.app.ix, reply)
-	if !strings.HasPrefix(quote, "> ") || c.ta.Value() != c.shortenMentions(quote) {
-		t.Fatalf("reply box = %q, want the quote %q", c.ta.Value(), quote)
+	_, mention := twtxt.SplitEdit(core.ReplyText(h.app.ix, reply, false))
+	mention = c.shortenMentions(strings.TrimRight(mention, " "))
+	if !strings.HasPrefix(quote, "> ") || !strings.HasPrefix(mention, "@") || c.ta.Value() != mention+"\n"+c.shortenMentions(quote) {
+		t.Fatalf("reply box = %q, want the mention %q and the quote %q", c.ta.Value(), mention, quote)
 	}
 	h.app.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if h.app.overlays[len(h.app.overlays)-1] != c {
@@ -383,8 +419,8 @@ func TestReplyQuotesTheTwt(t *testing.T) {
 	h.key("esc")
 
 	h.app.do(ActBranch)
-	if c := h.app.overlays[len(h.app.overlays)-1].(*composer); c.ta.Value() != "" {
-		t.Errorf("branch box = %q, want it empty", c.ta.Value())
+	if c := h.app.overlays[len(h.app.overlays)-1].(*composer); c.ta.Value() != mention {
+		t.Errorf("branch box = %q, want only the mention %q", c.ta.Value(), mention)
 	}
 }
 
@@ -464,7 +500,7 @@ func TestComposerHasFixedHeight(t *testing.T) {
 	h := newHarness(t, media.ProtoIdenticon)
 	h.size(160, 48)
 	root := h.app.ix.Timeline()[0]
-	h.app.openComposer(composeReply, root, "", core.ReplyText(h.app.ix, root, false))
+	h.app.openReply(root, false)
 	c := h.app.overlays[len(h.app.overlays)-1].(*composer)
 	height := func() int { return lipgloss.Height(c.View(h.app)) }
 	want := height()
