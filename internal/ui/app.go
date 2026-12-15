@@ -940,6 +940,12 @@ func (a *App) hookToast(r core.HookResult) tea.Cmd {
 	case errors.As(r.Err, &shrink):
 		a.lastChange = &r.Change
 		return a.confirmShrink(r.Change, what, shrink)
+	case r.InPlace:
+		a.lastChange = nil
+		if what == "" {
+			return a.toast(toastOK, "Your feed is published: the web server serves it as it is")
+		}
+		return a.toast(toastOK, what)
 	case r.Skipped:
 		if what == "" {
 			return a.toast(toastWarn, "No publish hook configured ([publish] hook)")

@@ -31,7 +31,9 @@ func (a *App) openPublishSettings() tea.Cmd {
 	fm := &form{st: a.st, title: "Publishing settings", width: min(84, a.width-4)}
 	dir := shortPath(filepath.Dir(a.cfg.Me.FeedFile))
 	fm.intro = "After every change to your feed, twtxter runs this command to upload it (with sh -c, in " + dir + "). Saved to " + shortPath(a.cfg.Path) + "; applies right away."
-	if core.BroadFeedDir(filepath.Dir(a.cfg.Me.FeedFile)) {
+	if a.svc.ServedInPlace() {
+		fm.intro = "On this server the web server publishes your feed file (" + shortPath(a.cfg.Me.FeedFile) + ") as it is, so you need no command. One you set here runs after every change too (with sh -c, in " + dir + "). Saved to " + shortPath(a.cfg.Path) + "; applies right away."
+	} else if core.BroadFeedDir(filepath.Dir(a.cfg.Me.FeedFile)) {
 		fm.intro = "⚠ Your feed is directly in " + dir + ", so upload just the file ($TWTXTER_FEED_FILE): twtxter refuses commands that use $TWTXTER_FEED_DIR, and runs commands in an empty folder. Saved to " + shortPath(a.cfg.Path) + "; applies right away."
 	}
 	fm.addInput("Publish command",
@@ -164,6 +166,8 @@ func (o *publishOverlay) output(a *App) []string {
 			return []string{st.warn.Render(line("ctrl+t runs the command now, for real: your twt that's waiting is published with it."))}
 		}
 		return []string{st.faint.Render(line("ctrl+t runs the command now (for real, TWTXTER_ACTION=test) and shows its output here."))}
+	case o.result.Skipped && a.svc.ServedInPlace():
+		return []string{st.muted.Render(line("No command needed: the web server publishes your feed file as it is."))}
 	case o.result.Skipped:
 		return []string{st.muted.Render("No command: changes are only saved locally.")}
 	}

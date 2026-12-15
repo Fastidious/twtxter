@@ -484,7 +484,7 @@ func (m *setupModel) submitYou(v []string) (tea.Cmd, string) {
 		note = "Using your feed at " + shortPath(m.file) + ": " + counts(m.feed)
 	default:
 		var b []byte
-		b, followed = core.WithFollows(newFeed(nick, m.url), follows, m.ownURLs()...)
+		b, followed = core.WithFollows(core.NewFeed(nick, m.url), follows, m.ownURLs()...)
 		if err := createFile(m.file, b); err != nil {
 			return nil, createError(m.file, err)
 		}
@@ -520,7 +520,7 @@ func (m *setupModel) finishRestore() tea.Cmd {
 	cfg := m.restore
 	b, note := m.body, "Restored your feed from "+m.url+": "+counts(m.feed)+archiveSummary(m.archives)
 	if m.src == srcNew {
-		b, note = newFeed(cfg.Me.Nick, cfg.Me.URL), "Created "+shortPath(m.file)+", a new feed"
+		b, note = core.NewFeed(cfg.Me.Nick, cfg.Me.URL), "Created "+shortPath(m.file)+", a new feed"
 	}
 	if err := writeArchives(m.file, m.archives); err != nil {
 		m.err = err
@@ -595,14 +595,6 @@ func (m *setupModel) archiveNote() string {
 		return ""
 	}
 	return "One of its archives couldn't be fetched (" + m.archErr.Error() + "): that one and any older ones stay on your server only."
-}
-
-// newFeed is the file a new feed starts as.
-func newFeed(nick, u string) []byte {
-	ff := twtxt.LoadFeedFile([]byte("# twtxt feed of " + nick + " — https://twtxt.dev\n"))
-	ff.SetField("nick", nick)
-	ff.SetField("url", u)
-	return ff.Bytes()
 }
 
 // counts summarises a feed: "1234 twts, 56 follows".

@@ -106,6 +106,9 @@ type Discovery struct {
 	Peek         bool     `toml:"peek"`
 	PeekInterval Duration `toml:"peek_interval"`
 	MaxPeekFeeds int      `toml:"max_peek_feeds"`
+	// Local shows the feeds of everyone on this server, when a system file
+	// says where they are (see system.go).
+	Local bool `toml:"local"`
 }
 
 type Archive struct {
@@ -153,8 +156,13 @@ type Config struct {
 	Filters   []Filter            `toml:"filters"`
 	Keys      map[string][]string `toml:"keys"`
 
-	// Path is the file the config was loaded from.
+	// Path is the user's config file: what they set, and where changes go.
 	Path string `toml:"-"`
+	// System is the server-wide file read before it, if any (see
+	// system.go). SystemMe: the identity is the one it gives this account,
+	// untouched by the user's file.
+	System   *System `toml:"-"`
+	SystemMe bool    `toml:"-"`
 }
 
 // Default returns the built-in defaults.
@@ -184,7 +192,7 @@ func Default() *Config {
 		},
 		Images:    Images{Protocol: "auto", Avatars: true, InlineMedia: true, MaxBytes: 8 << 20},
 		Notify:    Notify{Toast: true, Terminal: "auto"},
-		Discovery: Discovery{Peek: true, PeekInterval: dur(time.Hour), MaxPeekFeeds: 200},
+		Discovery: Discovery{Peek: true, PeekInterval: dur(time.Hour), MaxPeekFeeds: 200, Local: true},
 		Archive:   Archive{Enabled: true, MaxTwts: 1000, Keep: 100},
 		Keys:      map[string][]string{},
 	}
@@ -217,47 +225,109 @@ func DefaultPaths() Paths {
 	}
 }
 
-// ErrNotExist is returned by Load when the config file is missing (first run).
+// ErrNotExist is returned by Load when the config file is missing (first
+// run), and there's no system file to go by either.
 var ErrNotExist = errors.New("config file does not exist")
 
-// Load reads path. Problems that still allow running (unknown keys, invalid
-// values) are returned as warnings and the offending settings fall back to
-// their defaults; only unreadable or syntactically broken files are errors.
+// Load reads the configuration: the built-in defaults, then the system file
+// if there's one (see system.go), then the user's file at path. Problems
+// that still allow running (unknown keys, invalid values, a system file
+// that can't be used) are returned as warnings and the offending settings
+// fall back to their defaults; only an unreadable or syntactically broken
+// file at path is an error.
 func Load(path string) (*Config, []string, error) {
 	cfg := Default()
 	cfg.Path = path
+	warnings := cfg.loadSystem()
+	sysMe := cfg.Me
 	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return cfg, nil, ErrNotExist
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if cfg.System == nil {
+			return cfg, warnings, ErrNotExist
+		}
+	case err != nil:
+		return cfg, warnings, err
+	default:
+		w, err := decodeLayer(cfg, b, path)
+		warnings = append(warnings, w...)
+		if err != nil {
+			return Default(), nil, err
+		}
 	}
-	if err != nil {
-		return cfg, nil, err
-	}
-	var warnings []string
-	dec := toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields()
-	if err := dec.Decode(cfg); err != nil {
-		var strict *toml.StrictMissingError
-		var de *toml.DecodeError
-		switch {
-		case errors.As(err, &strict):
-			for _, e := range strict.Errors {
-				row, col := e.Position()
-				warnings = append(warnings, fmt.Sprintf("%s:%d:%d: unknown setting %q ignored", path, row, col, strings.Join(e.Key(), ".")))
-			}
-			cfg = Default()
-			cfg.Path = path
-			if err := toml.Unmarshal(b, cfg); err != nil {
-				return Default(), warnings, fmt.Errorf("%s: %w", path, err)
-			}
-		case errors.As(err, &de):
-			row, col := de.Position()
-			return Default(), nil, fmt.Errorf("%s:%d:%d: %s", path, row, col, de.Error())
-		default:
-			return Default(), nil, fmt.Errorf("%s: %w", path, err)
+	if cfg.System != nil {
+		// An empty value in the user's [me] is one they didn't set.
+		if cfg.Me.Nick == "" {
+			cfg.Me.Nick = sysMe.Nick
+		}
+		if cfg.Me.URL == "" {
+			cfg.Me.URL = sysMe.URL
+		}
+		if cfg.Me.FeedFile == "" {
+			cfg.Me.FeedFile = sysMe.FeedFile
 		}
 	}
 	warnings = append(warnings, cfg.validate()...)
+	cfg.SystemMe = cfg.System.Complete() && cfg.Me == sysMe
 	return cfg, warnings, nil
+}
+
+// loadSystem reads the system file into c, if there's one to use, and
+// fills in [me] for the account twtxter runs as.
+func (c *Config) loadSystem() []string {
+	p, err := findSystem()
+	if p == "" {
+		return nil
+	}
+	var b []byte
+	if err == nil {
+		b, err = os.ReadFile(p)
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("ignoring %s: %v", p, err)}
+	}
+	warnings, err := decodeLayer(c, b, p)
+	if err != nil {
+		return append(warnings, fmt.Sprintf("ignoring %v", err))
+	}
+	sys := &System{Path: p, Me: c.Me}
+	c.Me = Me{}
+	if sys.Me.FeedFile != "" || sys.Me.URL != "" {
+		if sys.Me.Nick == "" {
+			sys.Me.Nick = "%user"
+		}
+		c.Me = sys.For(CurrentAccount())
+	}
+	c.System = sys
+	return warnings
+}
+
+// decodeLayer decodes one file of the configuration on top of what cfg
+// holds: only the settings in it change. Unknown settings are warnings; a
+// file that doesn't parse is an error, and leaves cfg alone.
+func decodeLayer(cfg *Config, b []byte, path string) ([]string, error) {
+	var warnings []string
+	probe := Default()
+	err := toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(probe)
+	var strict *toml.StrictMissingError
+	var de *toml.DecodeError
+	switch {
+	case err == nil:
+	case errors.As(err, &strict):
+		for _, e := range strict.Errors {
+			row, col := e.Position()
+			warnings = append(warnings, fmt.Sprintf("%s:%d:%d: unknown setting %q ignored", path, row, col, strings.Join(e.Key(), ".")))
+		}
+	case errors.As(err, &de):
+		row, col := de.Position()
+		return nil, fmt.Errorf("%s:%d:%d: %s", path, row, col, de.Error())
+	default:
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := toml.Unmarshal(b, cfg); err != nil {
+		return warnings, fmt.Errorf("%s: %w", path, err)
+	}
+	return warnings, nil
 }
 
 func (c *Config) validate() []string {

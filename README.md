@@ -127,6 +127,26 @@ Your local feed isn't touched meanwhile: twtxter leaves `[me]`, `[publish]` and 
 
 twtxter keeps one account open at a time. The pod needs twtxter-web v0.1.52 or later.
 
+## On a shared server
+
+On a server where many people have accounts (a tilde, a pubnix) the administrator can set twtxter up for everyone at once in `/etc/twtxter.conf` (or `/usr/local/etc/twtxter.conf`). Each user then just runs `twtxter`: there's no setup to go through and no publish command, because the web server publishes each feed file as it is.
+
+```toml
+# /etc/twtxter.conf
+[me]
+nick = "%user"                            # the default
+feed_file = "%home/public_html/twtxt.txt"
+url = "https://example.com/~%user/%twtxt"
+```
+
+In `[me]`, `%user` is the account's login name, `%home` its home folder and `%twtxt` the feed file's name (here `twtxt.txt`). Anything else after a `%` is left as it is. Paths and URLs can't use the nick: renaming yourself would move your feed, and change your twt hashes.
+
+The file takes every other setting of `config.toml` too, as the server's defaults. Each user's own `~/.config/twtxter/config.toml` comes after it and overrides it setting by setting. twtxter doesn't write one for them: the first setting they change (a theme, the sync interval) starts it, holding just that. To use a different feed, a user sets their own `[me]`.
+
+The first time a user runs twtxter, it creates their feed file and any missing folder for it. It makes both readable by everyone, whatever their umask, so the web server can serve them. Then it checks the feed is online at its URL. If it isn't, it says why, when it can tell: often the web server isn't allowed into a home folder (`chmod o+x ~` lets it in without listing it).
+
+twtxter ignores a system file that anyone but root can change, and says so: a publish command in it would run as every user.
+
 ## How publishing works
 
 This is for a feed in a file on your computer. [On a pod](#on-a-pod), the pod publishes it.
@@ -253,7 +273,7 @@ terminal window's or tmux pane's only command.
 
 ## Configuration
 
-`twtxter` writes a commented `config.toml` on first run. All settings:
+`twtxter` writes a commented `config.toml` on first run, except [on a shared server](#on-a-shared-server) set up for it. All settings:
 
 | Setting | Default | Meaning |
 |---|---|---|

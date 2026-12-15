@@ -26,6 +26,7 @@ import (
 	"git.mills.io/fastidious/twtxter/internal/pod"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/ui"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // version is twtxter's version. Release builds set it from the tag (-X
@@ -193,9 +194,20 @@ func open(paths config.Paths, debug bool, notes []string) (note string, again bo
 	case err != nil:
 		return "", false, err
 	}
+	// On a server whose system file gives you a feed, the web server
+	// publishes the file itself: a missing one is a feed not started yet.
+	_, statErr := os.Stat(cfg.Me.FeedFile)
+	if !cfg.OnPod() && cfg.SystemMe && errors.Is(statErr, os.ErrNotExist) {
+		note, err := core.CreateSystemFeed(context.Background(), cfg, twtxt.AnonymousUserAgent(version))
+		if err != nil {
+			return "", false, fmt.Errorf("creating your feed: %w", err)
+		}
+		notes = append(notes, note)
+		statErr = nil
+	}
 	// A feed file that went missing is fetched back from where it's
 	// published, never replaced by an empty one.
-	if _, err := os.Stat(cfg.Me.FeedFile); !cfg.OnPod() && errors.Is(err, os.ErrNotExist) {
+	if !cfg.OnPod() && errors.Is(statErr, os.ErrNotExist) {
 		restored, ok, err := ui.RunRecover(cfg, version)
 		if err != nil {
 			return "", false, err

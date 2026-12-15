@@ -113,12 +113,24 @@ func SetHideBots(path string, hide bool) error {
 
 // edit applies change to the file's lines, verifies the result parses and
 // passes ok, then replaces the file atomically.
+//
+// With a system file in use (see system.go) a missing file is created, and
+// holds only what changed: anything else comes from the system file.
 func edit(path string, change func([]string) []string, ok func(*Config) bool) error {
+	var lines []string
 	b, err := os.ReadFile(path)
-	if err != nil {
+	switch {
+	case errors.Is(err, os.ErrNotExist) && SystemFile() != "":
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		lines = userFileHeader(SystemFile())
+	case err != nil:
 		return err
+	default:
+		lines = strings.Split(string(b), "\n")
 	}
-	out := strings.Join(change(strings.Split(string(b), "\n")), "\n")
+	out := strings.Join(change(lines), "\n")
 	check := Default()
 	if err := toml.Unmarshal([]byte(out), check); err != nil {
 		return fmt.Errorf("updating %s would break it: %w", path, err)

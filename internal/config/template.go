@@ -70,6 +70,7 @@ terminal = "auto"         # auto | osc9 | osc777 | osc99 | bell | off
 peek = true               # fetch (anonymously) feeds that mention you or that your follows talk to
 peek_interval = "1h"
 max_peek_feeds = 200
+local = true              # on a server with /etc/twtxter.conf: show everyone's feeds there (Discover, Local)
 
 [archive]
 enabled = true            # rotate old twts into archive feeds (Archive Feeds extension)
@@ -98,10 +99,24 @@ func Render(me Me, hook string) string {
 	return r.Replace(Template)
 }
 
-// WriteNew writes a fresh config file, creating its directory.
+// WriteNew writes a fresh config file, creating its directory. With a
+// system file in use (see system.go) it holds only the identity and publish
+// command given, so the system file's other settings stay in effect.
 func WriteNew(path string, me Me, hook string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
+	}
+	if sys := SystemFile(); sys != "" {
+		lines := userFileHeader(sys)
+		for _, kv := range [][2]string{{"nick", me.Nick}, {"url", me.URL}, {"feed_file", me.FeedFile}} {
+			if kv[1] != "" {
+				lines = setKey(lines, "me", kv[0], tomlString(kv[1]))
+			}
+		}
+		if hook != "" {
+			lines = setKey(lines, "publish", "hook", tomlString(hook))
+		}
+		return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644)
 	}
 	return os.WriteFile(path, []byte(Render(me, hook)), 0o644)
 }

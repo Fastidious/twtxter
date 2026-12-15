@@ -36,7 +36,15 @@ type HookResult struct {
 	Err      error
 	Duration time.Duration
 	Skipped  bool // no hook configured
+	// InPlace: there's no hook because none is needed: saving the feed
+	// published it (see ServedInPlace).
+	InPlace bool
 }
+
+// ServedInPlace reports whether the web server publishes your feed file as
+// it is, as on a server whose system file gives you your feed (see
+// config.System): saving it is publishing it.
+func (s *Service) ServedInPlace() bool { return s.Pod == nil && s.Cfg.SystemMe }
 
 // ErrEmpty is returned for empty twts.
 var ErrEmpty = errors.New("nothing to post")
@@ -360,6 +368,13 @@ func (s *Service) RunHookWith(ctx context.Context, hook string, timeout time.Dur
 	}
 	gen := s.gen.Load()
 	hook = strings.TrimSpace(hook)
+	if hook == "" && s.ServedInPlace() {
+		if entries, err := s.LocalEntries(); err == nil {
+			s.published(gen, entries)
+		}
+		res.InPlace = true
+		return res
+	}
 	if hook == "" {
 		res.Skipped = true
 		return res
