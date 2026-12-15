@@ -1448,6 +1448,48 @@ func TestWrapStyledColorsEveryLine(t *testing.T) {
 	}
 }
 
+// No line of a twt's body leaves a style or hyperlink open for the rest of
+// the screen row. A long image label was one unbreakable run, hard-wrapped
+// mid-word with its underline, color and link still open at each line's
+// end: the terminal underlined the rest of the row, and the next line
+// started with a letter outside the style.
+func TestBodyLinesCloseTheirStyle(t *testing.T) {
+	h := newHarness(t, media.ProtoHalfBlock)
+	open := func(l string) bool {
+		var b strings.Builder
+		w := lipgloss.NewWrapWriter(&b)
+		_, _ = w.Write([]byte(l))
+		defer w.Close()
+		st, ln := w.Style(), w.Link()
+		return !st.IsZero() || !ln.IsZero()
+	}
+	for _, tc := range []struct{ name, text, want string }{
+		{"image label", `![Viktor, Vampire Elder card for Magic: the Gathering, an overlay of Edgar Markov inspired by the _Underworld_ film series](https://example.com/viktor.jpg "Not amused")`,
+			"▣ Viktor, Vampire Elder card for Magic: the Gathering, an\noverlay of Edgar Markov inspired by the _Underworld_ film\nseries¹"},
+		{"overlong word", "see [" + strings.Repeat("a", 70) + "](https://example.com/a)",
+			"see\n" + strings.Repeat("a", 60) + "\naaaaaaaaaa¹"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := twtxt.ParseText(tc.text)
+			lines := h.app.renderDoc(&doc, bodyOpts{width: 60}).lines
+			if got := ansi.Strip(strings.Join(lines, "\n")); got != tc.want {
+				t.Errorf("body reads\n%s\nwant\n%s", got, tc.want)
+			}
+			for i, l := range lines {
+				if open(l) {
+					t.Errorf("line %d leaves its style or link open: %q", i, l)
+				}
+				if ansi.StringWidth(l) > 60 {
+					t.Errorf("line %d is %d cells wide, want at most 60", i, ansi.StringWidth(l))
+				}
+			}
+			if len(lines) > 1 && !strings.HasPrefix(lines[1], "\x1b]8;;https://example.com/") {
+				t.Errorf("line 1 doesn't reopen the link: %q", lines[1])
+			}
+		})
+	}
+}
+
 // Menu options never wrap: long labels (URLs) are cut with "…", and the
 // footer fits on one line.
 func TestMenuOptionsDontWrap(t *testing.T) {

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 	"time"
@@ -241,6 +242,23 @@ func (a *App) renderDoc(doc *twtxt.Doc, o bodyOpts) bodyResult {
 		}
 		return base
 	}
+	// addLink adds a link's text (or an image's label) as one run per word,
+	// so it wraps between words like the text around it, with its reference
+	// number (¹ ² ³…) after the last word.
+	addLink := func(words []string, style lipgloss.Style, href string, n int) {
+		style = style.Hyperlink(href)
+		ref := st.faint.Render(superscript(n))
+		for i, w := range words {
+			if i > 0 {
+				cur.runs = append(cur.runs, run{space: true, styled: true, style: st.link.Hyperlink(href)})
+			}
+			r := run{text: w, style: style}
+			if i == len(words)-1 {
+				r = run{text: paint(w, style) + ref}
+			}
+			cur.runs = append(cur.runs, r)
+		}
+	}
 	quoteBar := st.faint.Render("▎ ")
 	lineStart := true
 	for _, tk := range doc.Tokens {
@@ -286,29 +304,16 @@ func (a *App) renderDoc(doc *twtxt.Doc, o bodyOpts) bodyResult {
 			if text == tk.URL {
 				text = shortURL(tk.URL, 40)
 			}
-			ref := st.faint.Render(superscript(len(res.links)))
-			// Link text may contain spaces; keep words breakable.
-			words := strings.Fields(text)
-			for i, w := range words {
-				r := run{text: w, style: styleFor(tk, st.link).Hyperlink(tk.URL)}
-				if i == len(words)-1 {
-					r.text = paint(w, r.style) + ref
-					r.style = lipgloss.Style{}
-				}
-				cur.runs = append(cur.runs, r)
-				if i < len(words)-1 {
-					cur.runs = append(cur.runs, run{space: true, styled: true, style: st.link.Hyperlink(tk.URL)})
-				}
-			}
+			addLink(strings.Fields(text), styleFor(tk, st.link), tk.URL, len(res.links))
 		case twtxt.KImage:
 			res.links = append(res.links, tk.URL)
 			res.images = append(res.images, tk.URL)
-			label := tk.Text
-			if label == "" {
-				label = "image"
+			words := strings.Fields(tk.Text)
+			if len(words) == 0 {
+				words = []string{"image"}
 			}
-			ref := st.faint.Render(superscript(len(res.links)))
-			cur.runs = append(cur.runs, run{text: st.link.Hyperlink(tk.URL).Render("▣ "+label) + ref})
+			words[0] = "▣ " + words[0]
+			addLink(words, st.link, tk.URL, len(res.links))
 		case twtxt.KCode:
 			cur.runs = append(cur.runs, run{text: tk.Text, style: st.code})
 		case twtxt.KCodeBlock:
@@ -393,7 +398,7 @@ func wrapRuns(p *para, width int) []string {
 			sp = 0
 		}
 		if rw > avail { // a single overlong word (e.g. a URL): hard wrap
-			parts := strings.Split(ansi.Hardwrap(rendered, avail-w-sp, false), "\n")
+			parts := hardwrapStyled(rendered, avail-w-sp)
 			if w > 0 && sp == 1 {
 				b.WriteByte(' ')
 			}
@@ -423,6 +428,18 @@ func wrapRuns(p *para, width int) []string {
 		flush()
 	}
 	return lines
+}
+
+// hardwrapStyled breaks styled text every width cells. Each line closes
+// the style and hyperlink it leaves open and the next line opens them
+// again, so a broken word never carries its color, underline or link to
+// the end of the screen row, and its next line starts in the same style.
+func hardwrapStyled(s string, width int) []string {
+	var b strings.Builder
+	w := lipgloss.NewWrapWriter(&b)
+	_, _ = io.WriteString(w, ansi.Hardwrap(s, width, false))
+	_ = w.Close()
+	return strings.Split(b.String(), "\n")
 }
 
 // openURLHost is a display-safe hostname for prompts.
