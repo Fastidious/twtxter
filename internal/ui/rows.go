@@ -260,6 +260,19 @@ func (a *App) feedRow(f *store.Feed, width int, sel bool) string {
 	return a.compose(sel, av, avW, lines, width) + "\n"
 }
 
+// suggestedWhy says why a feed is suggested: "followed by ann, bob",
+// "on example.com", or both.
+func (a *App) suggestedWhy(sg *core.Suggestion) string {
+	var why []string
+	if len(sg.FollowedBy) > 0 {
+		why = append(why, "followed by "+strings.Join(sg.FollowedBy, ", "))
+	}
+	if sg.Local {
+		why = append(why, "on "+a.ix.LocalHost)
+	}
+	return strings.Join(why, " · ")
+}
+
 // suggRow renders a follow suggestion in two lines.
 func (a *App) suggRow(sg *core.Suggestion, width int, sel bool) string {
 	st := a.st
@@ -267,8 +280,12 @@ func (a *App) suggRow(sg *core.Suggestion, width int, sel bool) string {
 	cw := max(width-gutterW-avW-1, 10)
 	n := len(sg.FollowedBy)
 	left := st.author(sg.URL).Render(sg.Nick) + " " + st.faint.Render(feedLabel(sg.URL))
-	lines := []string{headerLine(left, st.muted.Render(fmt.Sprintf("%d %s", n, plural(n, "follow", "follows"))), cw)}
-	second := "followed by " + strings.Join(sg.FollowedBy, ", ")
+	right := fmt.Sprintf("%d %s", n, plural(n, "follow", "follows"))
+	if n == 0 && sg.Local {
+		right = "local"
+	}
+	lines := []string{headerLine(left, st.muted.Render(right), cw)}
+	second := a.suggestedWhy(sg)
 	if sg.Feed != nil && sg.Feed.Meta.Description() != "" {
 		second = strings.ReplaceAll(sg.Feed.Meta.Description(), " ", " ")
 	}

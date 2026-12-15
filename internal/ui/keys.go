@@ -125,7 +125,7 @@ var defaultBindings = []binding{
 	{ActView5, []string{"5"}, "discover", "View"},
 	{ActView6, []string{"6"}, "feeds", "View"},
 	{ActView7, []string{"7"}, "your feed", "View"},
-	{ActView8, []string{"8"}, "everyone on the pod", "View"},
+	{ActView8, []string{"8"}, "everyone on your pod, or on this server", "View"},
 
 	{ActPalette, []string{"ctrl+p", ":"}, "command palette", "App"},
 	{ActRefresh, []string{"ctrl+r", "f5"}, "refresh feeds", "App"},

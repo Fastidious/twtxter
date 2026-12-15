@@ -33,6 +33,13 @@ type Index struct {
 	// follow graph: the pod is the one that reads it.
 	suggested []*Suggestion
 
+	// Local: this server's feeds are shown (see local.go), in the Local
+	// view, which is LocalHost's. localUser has the account of each local
+	// feed, by feed ID: yours, the ones you follow and the others.
+	Local     bool
+	LocalHost string
+	localUser map[int64]string
+
 	// group maps every normalized URL a feed is known by to its identity:
 	// feeds sharing a URL (http and https, a mirror) are one feed. groupURL
 	// is each identity's main URL, and groupFollowed whether you follow it.
@@ -92,6 +99,16 @@ func (s *Service) BuildIndex() (*Index, error) {
 		byNick:     map[string][]int{},
 		Copying:    copying,
 		OnPod:      s.Pod != nil,
+		localUser:  map[int64]string{},
+	}
+	if s.LocalActive() {
+		ix.Local, ix.LocalHost = true, s.LocalHost()
+		urls := s.localURLs()
+		for _, f := range feeds {
+			if lf, ok := localOf(urls, f); ok {
+				ix.localUser[f.ID] = lf.User
+			}
+		}
 	}
 	for _, u := range s.OwnURLs(ff) {
 		ix.OwnURLs[u] = true
@@ -314,17 +331,24 @@ func (ix *Index) Timeline() []*store.Twt {
 	return out
 }
 
-// Pod returns the current twts of everyone with an account on the pod,
-// followed or not, yours included, newest first. Those you don't follow
-// stay out of the Timeline.
-func (ix *Index) Pod() []*store.Twt {
+// Community returns the current twts of everyone with an account where
+// yours is, followed or not, yours included, newest first: on the pod
+// (the Pod view), or on this server (the Local view). Those you don't
+// follow stay out of the Timeline.
+func (ix *Index) Community() []*store.Twt {
 	var out []*store.Twt
 	for _, t := range ix.All {
-		if f := ix.Feeds[t.FeedID]; f != nil && f.OnPod && ix.visible(t) {
+		if f := ix.Feeds[t.FeedID]; f != nil && (f.OnPod || ix.IsLocal(f)) && ix.visible(t) {
 			out = append(out, t)
 		}
 	}
 	return out
+}
+
+// IsLocal reports whether a feed is one of this server's (see local.go).
+func (ix *Index) IsLocal(f *store.Feed) bool {
+	_, ok := ix.localUser[f.ID]
+	return ok
 }
 
 // Mentions returns twts (from any feed, including peeked ones) that mention
@@ -551,15 +575,18 @@ func UnreadCount(twts []*store.Twt) int {
 	return n
 }
 
-// Suggestion is a feed recommended by the follow graph.
+// Suggestion is a feed recommended by the follow graph, or one on this
+// server (Local).
 type Suggestion struct {
 	URL        string
 	Nick       string
 	FollowedBy []string // nicks of your follows who follow it
 	Feed       *store.Feed
+	Local      bool
 }
 
-// Suggestions ranks feeds that your follows follow but you don't.
+// Suggestions ranks feeds that your follows follow but you don't, then
+// the ones on this server you don't follow, the latest to post first.
 func (ix *Index) Suggestions() []*Suggestion {
 	if ix.OnPod {
 		return ix.suggested
@@ -590,6 +617,26 @@ func (ix *Index) Suggestions() []*Suggestion {
 			}
 		}
 	}
+	for id, user := range ix.localUser {
+		f := ix.Feeds[id]
+		if f == nil || f.Kind != store.KindPeek {
+			continue
+		}
+		key := twtxt.NormalizeFeedURL(f.URL)
+		if ix.OwnURLs[key] {
+			continue
+		}
+		if known := ix.FeedByURL[key]; known != nil && known.Kind != store.KindPeek {
+			continue
+		}
+		s := by[key]
+		if s == nil {
+			s = &Suggestion{URL: f.URL, Feed: f}
+			by[key] = s
+			nicks[key] = map[string]int{user: 1}
+		}
+		s.Local = true
+	}
 	out := make([]*Suggestion, 0, len(by))
 	for key, s := range by {
 		best, n := "", 0
@@ -612,9 +659,22 @@ func (ix *Index) Suggestions() []*Suggestion {
 		if len(out[i].FollowedBy) != len(out[j].FollowedBy) {
 			return len(out[i].FollowedBy) > len(out[j].FollowedBy)
 		}
+		// Feeds suggested only for being on this server: the latest to
+		// post first.
+		if li, lj := lastTwt(out[i]), lastTwt(out[j]); len(out[i].FollowedBy) == 0 && !li.Equal(lj) {
+			return li.After(lj)
+		}
 		return out[i].Nick < out[j].Nick
 	})
 	return out
+}
+
+// lastTwt is when a suggested feed last posted, as far as is known.
+func lastTwt(s *Suggestion) time.Time {
+	if s.Feed == nil {
+		return time.Time{}
+	}
+	return s.Feed.LastTwt
 }
 
 // NewSinceLastVisit counts unread twts first seen after t.

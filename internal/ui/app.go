@@ -1187,8 +1187,7 @@ func (a *App) renderPanes() string {
 // its top border: the unread count with a hint for marking the view read
 // (shortened to fit width, the pane's inner width).
 func (a *App) listTitle(width int) (string, string) {
-	info := viewInfo[a.view.kind]
-	title := info.name
+	title := viewName(a.ix, a.view.kind)
 	switch a.view.kind {
 	case vTimeline, vPod:
 		if a.viewGrouped() {
@@ -1262,7 +1261,7 @@ func (a *App) threadTitle() (string, string) {
 
 func (a *App) renderStatus() string {
 	st := a.st
-	name := strings.ToUpper(viewInfo[a.view.kind].name)
+	name := strings.ToUpper(viewName(a.ix, a.view.kind))
 	left := st.pill.Render(name)
 	var parts []string
 	switch {

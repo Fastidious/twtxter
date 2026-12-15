@@ -32,13 +32,17 @@ func (a *App) buildItems() []item {
 	var items []item
 	switch a.view.kind {
 	case vPod:
-		ts := ix.Pod()
+		ts := ix.Community()
 		if a.podGrouped {
 			items = convs(ix.Group(ts))
 		} else {
 			items = a.insertDivider(twts(ts), ts)
 		}
-		if len(items) == 0 {
+		switch {
+		case len(items) > 0:
+		case !ix.OnPod && ix.Local:
+			items = []item{emptyItem{"Nobody on " + ix.LocalHost + " has posted yet.", "What everyone with a feed on this server writes shows up here, whether you follow them or not."}}
+		default:
 			items = []item{a.nothingYet("What everyone with an account on the pod writes shows up here, whether you follow them or not.")}
 		}
 	case vTimeline:
@@ -86,7 +90,11 @@ func (a *App) buildItems() []item {
 			items = append(items, suggItem{s})
 		}
 		if len(items) == 0 {
-			items = []item{emptyItem{"No suggestions yet.", "Suggestions come from the feeds your follows follow."}}
+			hint := "Suggestions come from the feeds your follows follow."
+			if ix.Local && !ix.OnPod {
+				hint = "Suggestions come from the feeds your follows follow, and everyone's on " + ix.LocalHost + " you don't follow."
+			}
+			items = []item{emptyItem{"No suggestions yet.", hint}}
 		}
 	case vFeeds:
 		var fs []*store.Feed
@@ -305,7 +313,7 @@ func (a *App) renderPreview(f *store.Feed, sg *core.Suggestion, width, height in
 		lines := []string{
 			"",
 			"  " + st.author(sg.URL).Render(sg.Nick) + " " + st.faint.Render(feedLabel(sg.URL)),
-			"  " + st.muted.Render("followed by "+strings.Join(sg.FollowedBy, ", ")),
+			"  " + st.muted.Render(a.suggestedWhy(sg)),
 			"",
 			"  " + st.faint.Render("Not fetched yet. ") + st.key.Render(a.keys.First(ActOpen)) + st.faint.Render(" fetches a preview (anonymously), ") + st.key.Render(a.keys.First(ActFollow)) + st.faint.Render(" follows."),
 		}

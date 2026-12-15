@@ -127,7 +127,7 @@ func TestPodCopiesTheAccount(t *testing.T) {
 	if got := texts(ix.Timeline()); got != "from ada again|bob two|bob one|from ada" {
 		t.Errorf("timeline: %s", got)
 	}
-	if got := texts(ix.Pod()); got != "from ada again|eve on the pod|from ada" {
+	if got := texts(ix.Community()); got != "from ada again|eve on the pod|from ada" {
 		t.Errorf("pod: %s", got)
 	}
 	if !ix.OwnHashes[mine] || ix.OwnHashes[e1] {
@@ -174,7 +174,7 @@ func TestPodChangesArrive(t *testing.T) {
 	fx.pod.SetMark("mute-feed", strconv.FormatInt(fx.eve, 10), true)
 	fx.pod.AddTwt(fx.eve, ago(time.Minute), "muted")
 	fx.mustSync()
-	if got := texts(fx.index().Timeline()) + texts(fx.index().Pod()); got != "" {
+	if got := texts(fx.index().Timeline()) + texts(fx.index().Community()); got != "" {
 		t.Errorf("the account's filter or mute doesn't apply: %s", got)
 	}
 }

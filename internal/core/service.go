@@ -37,7 +37,8 @@ type Service struct {
 	peekMu  sync.Mutex
 	peeking map[string]bool
 
-	lastDiscover time.Time // last discoverPeeks run (sync goroutine only)
+	lastDiscover time.Time  // last discoverPeeks run (sync goroutine only)
+	local        localFeeds // this server's feeds (see local.go)
 
 	// gen counts the changes saved to your feed, so a publish that
 	// finishes after another change knows it didn't publish that one.

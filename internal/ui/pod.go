@@ -65,7 +65,9 @@ func (a *App) Close() { a.stop() }
 // does some things by itself, and others only exist on one.
 func (a *App) applies(act Action) bool {
 	switch act {
-	case ActView8, ActDisconnect:
+	case ActView8:
+		return a.onPod() || a.svc.LocalActive()
+	case ActDisconnect:
 		return a.onPod()
 	case ActConnect:
 		if !a.onPod() {

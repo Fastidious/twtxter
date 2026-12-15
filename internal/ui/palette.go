@@ -116,7 +116,7 @@ func (a *App) paletteEntries() []paletteEntry {
 	add(views, ActView1, "Timeline")
 	add(views, ActView2, "Mentions")
 	add(views, ActView3, "Your threads")
-	add(views, ActView8, "Pod")
+	add(views, ActView8, viewName(a.ix, vPod))
 	add(views, ActView4, "Bookmarks")
 	add(views, ActView5, "Discover")
 	add(views, ActView6, "Feeds")
@@ -133,7 +133,7 @@ func (a *App) paletteEntries() []paletteEntry {
 	add(reading, ActAllReadAll, "Mark everything as read")
 	list := "timeline"
 	if a.view.kind == vPod {
-		list = "the Pod view"
+		list = "the " + viewName(a.ix, vPod) + " view"
 	}
 	if a.viewGrouped() {
 		add(reading, ActGrouped, "Show "+list+" chronologically")

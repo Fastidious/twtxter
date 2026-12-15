@@ -36,6 +36,7 @@ microblog made of plain text files. It is built with Bubble Tea v2.
   - Feeds your follows follow are suggested, ranked by how many of your follows share them.
   - Feeds that mention you or talk in your threads are fetched as anonymous "peeks".
   - Missing conversation starts are looked up automatically.
+  - [On a shared server](#on-a-shared-server), everyone's feed there is suggested too, and a Local view shows what they all write.
 - **Feeds on the web, Gemini and Gopher:** follow `https://`, `gemini://` and `gopher://` feeds alike; avatars and images load from all three.
   - Gemini certificates are trusted on first use (see [Gemini certificates](#gemini-certificates)).
   - Neither protocol has conditional requests, so twtxter compares each download with the last one and skips the work when nothing changed.
@@ -145,7 +146,16 @@ The file takes every other setting of `config.toml` too, as the server's default
 
 The first time a user runs twtxter, it creates their feed file and any missing folder for it. It makes both readable by everyone, whatever their umask, so the web server can serve them. Then it checks the feed is online at its URL. If it isn't, it says why, when it can tell: often the web server isn't allowed into a home folder (`chmod o+x ~` lets it in without listing it).
 
-twtxter ignores a system file that anyone but root can change, and says so: a publish command in it would run as every user.
+twtxter ignores a system file that another user can change (one that isn't root's or yours, or that group or others can write to), and says so: a publish command in it would run as every user.
+
+### Everyone on the server
+
+twtxter lists the server's accounts (`getent passwd`, or `/etc/passwd`, from user ID 1000 on). Every account whose feed file, by the system file's `[me]`, exists and isn't empty has a local feed. Then:
+
+- **Local view (`8`):** what everyone on the server writes, you included, whether or not you follow them, newest first. Like a pod's Pod view, it always opens as a plain list; `g` groups it by conversation. The Timeline stays the feeds you follow.
+- **Discover (`5`):** the local feeds you don't follow are suggested, marked "on" the server, after the ones your follows follow; the latest to post comes first.
+
+Local feeds are fetched from their public URLs, anonymously, as peeks are, but on `sync.interval` like the feeds you follow, and they don't count against `discovery.max_peek_feeds`. A feed counts as local by the URL it's fetched from: a feed elsewhere can't claim a local URL to get into the Local view. The accounts are listed again every 10 minutes, so new feeds appear and deleted ones go. Set `discovery.local = false` to leave all this out.
 
 ## How publishing works
 
@@ -232,7 +242,7 @@ appearance), filtered as you type.
 | `esc` `⌫` | back / zoom out | `e` `d` | edit / delete yours | `z` | maximize pane |
 | `␣` | next unread | `o` `i` `y` | open link, view image, copy | `/` | search |
 | | | `b` `m` `f` `p` | bookmark, mute, follow, profile | `ctrl+r` | refresh |
-| | | `N` | rename a feed you follow | `8` | everyone on the pod ([on a pod](#on-a-pod)) |
+| | | `N` | rename a feed you follow | `8` | everyone on the pod ([on a pod](#on-a-pod)) or [on the server](#everyone-on-the-server) |
 | | | `u` `x` | toggle read, raw text | `F` `M` `P` | follow URL, edit metadata, retry publish |
 | | | | | `A` `T` `B` `L` | mark this view as read, next theme, hide bots, load archive |
 | | | | | `ctrl+z` | hide, keep syncing in the background |
@@ -299,6 +309,7 @@ terminal window's or tmux pane's only command.
 | `notify.toast`, `notify.terminal` | `true`, `"auto"` | terminal: `osc9`, `osc777`, `osc99`, `bell`, `off` |
 | `discovery.peek` | `true` | anonymously fetch feeds that mention you or that your follows talk to |
 | `discovery.peek_interval`, `discovery.max_peek_feeds` | `"1h"`, `200` | the interval is at least `10m` |
+| `discovery.local` | `true` | [on a shared server](#everyone-on-the-server), suggest everyone's feed there and show the Local view |
 | `archive.enabled`, `archive.max_twts`, `archive.keep` | `true`, `1000`, `100` | move your oldest twts into `twtxt-YYYY-MM-DD.txt` archives, once they're published (see Archiving) |
 
 Filters hide or dim twts:

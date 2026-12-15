@@ -43,7 +43,17 @@ var viewInfo = map[viewKind]struct{ icon, name string }{
 	vMe:        {"◐", "Your feed"},
 	vFeed:      {"◌", "Feed"},
 	vSearch:    {"⌕", "Search"},
-	vPod:       {"⌂", "Pod"},
+	vPod:       {"⌂", "Pod"}, // "Local" on a server (see viewName)
+}
+
+// viewName is what a view is called: the view of everyone where your
+// account is, is the Pod view on a pod, and the Local view on a server
+// with a system file (see core.Index.Community).
+func viewName(ix *core.Index, k viewKind) string {
+	if k == vPod && ix != nil && !ix.OnPod && ix.Local {
+		return "Local"
+	}
+	return viewInfo[k].name
 }
 
 type sideItem struct {
@@ -77,8 +87,8 @@ func (s *sidebar) build(ix *core.Index, current view) {
 		{v: view{kind: vMentions}, count: mentions},
 		{v: view{kind: vThreads}, count: threadsUnread},
 	}
-	if ix.OnPod {
-		items = append(items, sideItem{v: view{kind: vPod}, count: core.UnreadCount(ix.Pod())})
+	if ix.OnPod || ix.Local {
+		items = append(items, sideItem{v: view{kind: vPod}, count: core.UnreadCount(ix.Community())})
 	}
 	items = append(items, []sideItem{
 		{v: view{kind: vBookmarks}},
@@ -88,8 +98,7 @@ func (s *sidebar) build(ix *core.Index, current view) {
 	}...)
 	feedsAt := 0
 	for i := range items {
-		info := viewInfo[items[i].v.kind]
-		items[i].icon, items[i].label = info.icon, info.name
+		items[i].icon, items[i].label = viewInfo[items[i].v.kind].icon, viewName(ix, items[i].v.kind)
 		if items[i].v.kind == vFeeds {
 			feedsAt = i
 		}

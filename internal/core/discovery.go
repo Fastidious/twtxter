@@ -29,8 +29,8 @@ func (s *Service) discoverPeeks() error {
 		for _, u := range feedURLs(f) {
 			known[u] = true
 		}
-		if f.Kind == store.KindPeek {
-			peeks++
+		if f.Kind == store.KindPeek && !s.isLocal(f) {
+			peeks++ // this server's feeds don't count (see local.go)
 		}
 	}
 	budget := s.Cfg.Discovery.MaxPeekFeeds - peeks
@@ -85,7 +85,8 @@ func (s *Service) PeekSuggestions(ctx context.Context, sugg []*Suggestion, limit
 		if n >= limit || ctx.Err() != nil {
 			break
 		}
-		if sg.Feed != nil && !sg.Feed.LastFetch.IsZero() {
+		// This server's feeds are fetched by every sync (see local.go).
+		if sg.Local || sg.Feed != nil && !sg.Feed.LastFetch.IsZero() {
 			continue
 		}
 		if _, err := s.PeekNow(ctx, sg.URL); err == nil {

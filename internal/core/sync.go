@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -164,17 +165,25 @@ func (s *Service) Sync(ctx context.Context, force bool, events chan<- SyncEvent)
 	events <- SyncEvent{Started: true, Total: len(due)}
 	total, failed, fresh := s.fetchAll(ctx, due, events)
 
-	// Phase 2: discovery peeks. Scanning for new candidates reads every
-	// twt, so only do it when followed feeds brought something new (or on
-	// the first sync), and at most every ten minutes.
-	if s.Cfg.Discovery.Peek && ctx.Err() == nil {
-		if (fresh > 0 || s.lastDiscover.IsZero()) && time.Since(s.lastDiscover) > 10*time.Minute {
+	// Phase 2: discovery peeks, and the feeds of everyone on this server
+	// (see local.go). Scanning for new candidates reads every twt, so only
+	// do it when followed feeds brought something new (or on the first
+	// sync), and at most every ten minutes.
+	local := s.LocalActive()
+	if (s.Cfg.Discovery.Peek || local) && ctx.Err() == nil {
+		if err := s.syncLocal(ctx, false); err != nil {
+			events <- SyncEvent{Err: fmt.Errorf("listing this server's feeds: %w", err)}
+		}
+		if s.Cfg.Discovery.Peek && (fresh > 0 || s.lastDiscover.IsZero()) && time.Since(s.lastDiscover) > 10*time.Minute {
 			s.lastDiscover = time.Now()
 			if err := s.discoverPeeks(); err != nil {
 				events <- SyncEvent{Err: err}
 			}
 		}
 		peeks, _ := s.Store.DueFeeds(time.Now(), store.KindPeek)
+		if !s.Cfg.Discovery.Peek {
+			peeks = slices.DeleteFunc(peeks, func(f *store.Feed) bool { return !s.isLocal(f) })
+		}
 		if len(peeks) > 0 {
 			events <- SyncEvent{Started: true, Total: len(peeks)}
 			t, f, _ := s.fetchAll(ctx, peeks, events)
@@ -231,7 +240,9 @@ func (s *Service) fetchAll(ctx context.Context, feeds []*store.Feed, events chan
 }
 
 func (s *Service) interval(f *store.Feed, meta twtxt.Metadata) time.Duration {
-	if f.Kind == store.KindPeek {
+	// This server's feeds fill the Local view: they're fetched as often
+	// as the ones you follow.
+	if f.Kind == store.KindPeek && !s.isLocal(f) {
 		return s.Cfg.Discovery.PeekInterval.Duration
 	}
 	d := s.Cfg.Sync.Interval.Duration

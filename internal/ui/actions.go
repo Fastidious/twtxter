@@ -281,7 +281,7 @@ func (a *App) viewScope() (string, []*store.Twt) {
 		}
 		return "your threads", out
 	case vPod:
-		return "the Pod view", ix.Pod()
+		return "the " + viewName(ix, vPod) + " view", ix.Community()
 	case vBookmarks:
 		return "Bookmarks", ix.Bookmarks()
 	case vFeed:
