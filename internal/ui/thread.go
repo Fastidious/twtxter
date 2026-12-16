@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -40,10 +41,21 @@ type threadPane struct {
 	flat   bool
 	cursor int
 	offset int
-	rows   []trow
-	th     *core.Thread
-	focus  string // hash to highlight / keep the cursor on
-	ranges []struct{ idx, y0, y1 int }
+	// skip is how many lines of skipOf, the selected twt, are scrolled
+	// out above the pane when that twt alone is taller than the pane. It
+	// goes by hash so that the position holds while the rows are rebuilt.
+	skip   int
+	skipOf string
+	// From the last render: tallOf is the selected twt when it is taller
+	// than the pane, which scrolls through it up to tallMax lines; avail
+	// is how many lines the pane had for rows.
+	tallOf  string
+	tallMax int
+	avail   int
+	rows    []trow
+	th      *core.Thread
+	focus   string // hash to highlight / keep the cursor on
+	ranges  []struct{ idx, y0, y1 int }
 }
 
 func newThreadPane(flat bool) *threadPane {
@@ -62,6 +74,9 @@ func (p *threadPane) show(ix *core.Index, t *store.Twt) {
 		p.zoom = nil
 		p.folded = map[string]bool{}
 		p.cursor, p.offset = 0, 0
+	}
+	if t.Hash != p.focus {
+		p.skip, p.skipOf = 0, "" // a twt picked in the list shows from its start
 	}
 	p.focus = t.Hash
 	p.land(ix, t.Hash)
@@ -281,7 +296,88 @@ func (p *threadPane) selectedTwt() *store.Twt {
 }
 
 func (p *threadPane) move(d int) {
+	was := p.cursor
 	p.cursor = min(max(p.cursor+d, 0), max(len(p.rows)-1, 0))
+	if p.cursor == was {
+		return
+	}
+	// Reached going down, a twt taller than the pane shows from its start;
+	// going up, from its end, so that going on up scrolls through it.
+	p.skip, p.skipOf = 0, ""
+	if r := p.selected(); d < 0 && r != nil && r.kind == rowTwt {
+		p.skip, p.skipOf = math.MaxInt, r.node.Hash
+	}
+}
+
+// threadScroll is how many lines ↑, ↓ and a turn of the wheel scroll a twt
+// taller than the pane.
+const threadScroll = 3
+
+// scroll moves the view n lines down (up when negative) inside the
+// selected twt when it is taller than the pane. It reports false when the
+// twt fits, or its end that way is already in view: then the cursor moves.
+func (p *threadPane) scroll(n int) bool {
+	r := p.selected()
+	if r == nil || r.kind != rowTwt || r.node.Hash != p.tallOf {
+		return false
+	}
+	skip := 0
+	if p.skipOf == p.tallOf {
+		skip = min(p.skip, p.tallMax)
+	}
+	next := min(max(skip+n, 0), p.tallMax)
+	if next == skip {
+		return false
+	}
+	p.skip, p.skipOf = next, p.tallOf
+	return true
+}
+
+// pageLines is how far PgUp and PgDn scroll a twt taller than the pane:
+// a pane's height, less two lines kept for context.
+func (p *threadPane) pageLines() int { return max(p.avail-2, 1) }
+
+// step goes down (d > 0) or up through the thread: by lines while the
+// selected twt runs past the pane that way, otherwise by rows.
+func (p *threadPane) step(d, lines, rows int) {
+	if !p.scroll(d * lines) {
+		p.move(d * rows)
+	}
+}
+
+// top selects the first row, from its start.
+func (p *threadPane) top() {
+	p.cursor, p.skip, p.skipOf = 0, 0, ""
+}
+
+// bottom selects the last row, at its end.
+func (p *threadPane) bottom() {
+	p.cursor = max(len(p.rows)-1, 0)
+	p.skip, p.skipOf = 0, ""
+	if r := p.selected(); r != nil && r.kind == rowTwt {
+		p.skip, p.skipOf = math.MaxInt, r.node.Hash
+	}
+}
+
+// pick selects row i, as a click does.
+func (p *threadPane) pick(i int) {
+	if i != p.cursor {
+		p.cursor, p.skip, p.skipOf = i, 0, ""
+	}
+}
+
+// more reports whether the selected twt runs past the bottom of the pane
+// and past its top, as the last render drew it.
+func (p *threadPane) more() (below, above bool) {
+	r := p.selected()
+	if r == nil || r.kind != rowTwt || r.node.Hash != p.tallOf {
+		return false, false
+	}
+	skip := 0
+	if p.skipOf == p.tallOf {
+		skip = p.skip
+	}
+	return skip < p.tallMax, skip > 0
 }
 
 // enter zooms into the selected branch (or unfolds).
@@ -395,11 +491,25 @@ func (a *App) renderThread(p *threadPane, width, height int, focused bool) strin
 		}
 		p.offset++
 	}
+	// A twt taller than the pane is at its top, and is drawn from skip
+	// lines in: ↑ and ↓ scroll through it (see scroll).
+	skip := 0
+	p.tallOf, p.tallMax, p.avail = "", 0, avail
+	if r := p.selected(); r != nil && r.kind == rowTwt && p.offset == p.cursor && avail > 0 && h(p.cursor) > avail {
+		p.tallOf, p.tallMax = r.node.Hash, h(p.cursor)-avail
+		if p.skipOf == p.tallOf {
+			skip = min(max(p.skip, 0), p.tallMax)
+			p.skip = skip
+		}
+	}
 	out := append([]string(nil), header...)
 	p.ranges = p.ranges[:0]
 	y := len(header)
 	for i := p.offset; i < len(p.rows) && y < height; i++ {
 		block := strings.Split(draw(i), "\n")
+		if i == p.offset {
+			block = block[skip:]
+		}
 		if y+len(block) > height {
 			block = block[:height-y]
 		}

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"image"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -973,6 +974,105 @@ func TestGroupedMarksRead(t *testing.T) {
 // A twt picked in the list gets the thread pane's highlight and cursor even
 // when it sits past the depth limit, in a folded branch or outside the
 // branch the pane is zoomed into.
+// A twt taller than the reading pane, like one with eight photos, scrolls:
+// ↓ and the wheel go through it before the cursor moves on, ↑ comes back
+// through it from its end, and the title points to the rest of it.
+func TestThreadScrollsTallTwt(t *testing.T) {
+	h := newHarness(t, media.ProtoHalfBlock)
+	h.size(160, 48)
+	text := "On the road again."
+	for i := range 8 {
+		u := fmt.Sprintf("https://pics.example/%d.jpg", i)
+		h.app.media.Register(u, func() image.Image { return image.NewRGBA(image.Rect(0, 0, 1200, 900)) })
+		text += " ![](" + u + ")"
+	}
+	root := &core.Node{Hash: "tallroot0001", Twt: &store.Twt{ID: 1 << 40, Hash: "tallroot0001", Nick: "wanderer", FeedURL: "https://wanderer.example/twtxt.txt", Text: text, Created: time.Now().Add(-time.Hour), Present: true, Read: true}}
+	reply := &core.Node{Hash: "tallreply001", Parent: root, Depth: 1, Twt: &store.Twt{ID: 1<<40 + 1, Hash: "tallreply001", Nick: "me", FeedURL: h.fx.MeURL, Text: "(#tallroot0001) What a view", Created: time.Now(), Present: true, Read: true}}
+	root.Children = []*core.Node{reply}
+	p := newThreadPane(false)
+	p.root, p.focus = root.Hash, root.Hash
+	p.th = &core.Thread{Root: root, Nodes: []*core.Node{root, reply}, Size: 2}
+	p.rows = []trow{{kind: rowTwt, node: root}, {kind: rowTwt, node: reply, rails: "└─", cont: "  ", rel: 1}}
+	h.app.thread, h.app.focus = p, paneThread
+
+	var view string
+	render := func() {
+		view = ansi.Strip(h.app.View().Content)
+	}
+	press := func(k string) {
+		h.key(k)
+		render()
+	}
+	title := func() string {
+		_, right := h.app.threadTitle()
+		return ansi.Strip(right)
+	}
+	render()
+	if p.tallOf != root.Hash || p.tallMax <= threadScroll {
+		t.Fatalf("the twt with eight photos isn't taller than the pane: tallOf %q, tallMax %d", p.tallOf, p.tallMax)
+	}
+	if !strings.Contains(view, "wanderer") || !strings.Contains(title(), "↓ more") {
+		t.Fatalf("at the start, want the header and ↓ more (title %q):\n%s", title(), view)
+	}
+
+	// ↓ scrolls to the twt's end, then moves to the reply.
+	want := (p.tallMax + threadScroll - 1) / threadScroll
+	for n := 1; n <= want; n++ {
+		press("down")
+		if p.cursor != 0 || p.skip != min(n*threadScroll, p.tallMax) {
+			t.Fatalf("↓ #%d: cursor %d, skip %d; want the twt scrolled %d lines", n, p.cursor, p.skip, min(n*threadScroll, p.tallMax))
+		}
+	}
+	if strings.Contains(view, "wanderer") || !strings.Contains(title(), "↑ more") {
+		t.Errorf("at the end, want the header scrolled away and ↑ more (title %q)", title())
+	}
+	if r := p.ranges[0]; r.idx != 0 || r.y1-r.y0 != p.avail {
+		t.Errorf("at the end the twt takes lines %d–%d, want the whole pane (%d)", r.y0, r.y1, p.avail)
+	}
+	press("down")
+	if p.cursor != 1 || !strings.Contains(view, "What a view") || strings.Contains(title(), "more") {
+		t.Fatalf("↓ at the twt's end: cursor %d, title %q; want the reply", p.cursor, title())
+	}
+
+	// ↑ comes back to the twt's end, then scrolls up to its start.
+	press("up")
+	if p.cursor != 0 || p.skip != p.tallMax {
+		t.Fatalf("↑ from the reply: cursor %d, skip %d; want the twt's end (%d)", p.cursor, p.skip, p.tallMax)
+	}
+	for range want {
+		press("up")
+	}
+	if p.cursor != 0 || p.skip != 0 || !strings.Contains(view, "wanderer") {
+		t.Fatalf("after scrolling back up: cursor %d, skip %d; want the twt's start", p.cursor, p.skip)
+	}
+	press("up")
+	if p.cursor != 0 || p.skip != 0 {
+		t.Errorf("↑ at the top: cursor %d, skip %d; want nothing to change", p.cursor, p.skip)
+	}
+
+	// PgDn scrolls by a pane, End goes to the reply, Home back to the start.
+	press("pgdown")
+	if p.cursor != 0 || p.skip != p.pageLines() {
+		t.Errorf("PgDn: cursor %d, skip %d; want the twt scrolled %d lines", p.cursor, p.skip, p.pageLines())
+	}
+	press("end")
+	if p.cursor != 1 {
+		t.Errorf("End: cursor %d, want the reply", p.cursor)
+	}
+	press("home")
+	if p.cursor != 0 || p.skip != 0 {
+		t.Errorf("Home: cursor %d, skip %d; want the twt's start", p.cursor, p.skip)
+	}
+
+	// The wheel scrolls the twt too.
+	r := h.app.rects[paneThread]
+	h.app.Update(tea.MouseWheelMsg{X: r.x + r.w/2, Y: r.y + 5, Button: tea.MouseWheelDown})
+	render()
+	if p.cursor != 0 || p.skip != threadScroll {
+		t.Errorf("wheel: cursor %d, skip %d; want the twt scrolled %d lines", p.cursor, p.skip, threadScroll)
+	}
+}
+
 func TestThreadRevealsPickedTwt(t *testing.T) {
 	h := newHarness(t, media.ProtoIdenticon)
 	h.size(160, 48)

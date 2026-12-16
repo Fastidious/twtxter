@@ -1169,13 +1169,15 @@ func (a *App) renderPanes() string {
 		x += listW
 	}
 	if threadW > 0 {
-		title, right := a.threadTitle()
-		var content string
+		var title, right, content string
 		if pf, sg := a.previewTarget(); a.thread.th == nil && (pf != nil || sg != nil) {
 			title, right = "Preview", ""
 			content = a.renderPreview(pf, sg, threadW-2, H-2)
 		} else {
+			// The title says whether the selected twt goes on past the
+			// pane, so it comes after the render that finds out.
 			content = a.renderThread(a.thread, threadW-2, H-2, a.focus == paneThread)
+			title, right = a.threadTitle()
 		}
 		cols = append(cols, a.st.box(title, right, content, threadW, H, a.focus == paneThread))
 		a.rects[paneThread] = rect{x, 0, threadW, H}
@@ -1256,6 +1258,13 @@ func (a *App) threadTitle() (string, string) {
 		mode = "flat"
 	}
 	right := a.st.muted.Render(fmt.Sprintf("%d %s · %s", p.th.Size, plural(p.th.Size, "twt", "twts"), mode))
+	// A twt taller than the pane: point to the rest of it.
+	switch below, above := p.more(); {
+	case below:
+		right += a.st.muted.Render(" · ") + a.st.accent.Render("↓ more")
+	case above:
+		right += a.st.muted.Render(" · ") + a.st.accent.Render("↑ more")
+	}
 	return "Thread (#" + p.root + ")", right
 }
 

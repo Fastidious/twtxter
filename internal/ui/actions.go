@@ -421,17 +421,17 @@ func (a *App) navigate(act Action) tea.Cmd {
 	case paneThread:
 		switch act {
 		case ActUp:
-			a.thread.move(-1)
+			a.thread.step(-1, threadScroll, 1)
 		case ActDown:
-			a.thread.move(1)
+			a.thread.step(1, threadScroll, 1)
 		case ActPageUp:
-			a.thread.move(-page)
+			a.thread.step(-1, a.thread.pageLines(), page)
 		case ActPageDown:
-			a.thread.move(page)
+			a.thread.step(1, a.thread.pageLines(), page)
 		case ActTop:
-			a.thread.cursor = 0
+			a.thread.top()
 		case ActBottom:
-			a.thread.cursor = len(a.thread.rows) - 1
+			a.thread.bottom()
 		}
 		return a.markThreadCursor()
 	default:
@@ -878,7 +878,7 @@ func (a *App) onWheel(m tea.Mouse) tea.Cmd {
 			return a.setView(it.v, false)
 		}
 	case paneThread:
-		a.thread.move(d)
+		a.thread.step(d, threadScroll, 1)
 		return a.markThreadCursor()
 	default:
 		if a.list.move(d) {
@@ -911,7 +911,7 @@ func (a *App) onClick(m tea.Mouse) tea.Cmd {
 				a.thread.enter(a.ix)
 				return nil
 			}
-			a.thread.cursor = i
+			a.thread.pick(i)
 			return a.markThreadCursor()
 		}
 	default:

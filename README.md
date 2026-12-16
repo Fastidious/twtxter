@@ -251,6 +251,8 @@ The defaults use arrows and mnemonics. `?` lists them all, and `ctrl+p` (or `:`)
 | | | | | `A` `T` `B` `L` | mark this view as read, next theme, hide bots, load archive |
 | | | | | `ctrl+z` | hide, keep syncing in the background |
 
+In the reading pane, `↑` `↓` `PgUp` `PgDn` and the mouse wheel scroll through a twt taller than the pane, such as one with many photos, before moving to the next one; the pane's title shows `↓ more` while some of it is still out of view.
+
 In the composer:
 
 - `⏎` inserts a line break (stored as U+2028), `ctrl+s` sends, and `esc` keeps a new twt as a draft.
