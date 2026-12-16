@@ -49,15 +49,11 @@ func (a *App) timeLabel(t time.Time) string {
 	return t.Local().Format("2006 Jan 2 15:04")
 }
 
-// absTime is the full timestamp in local time plus the original offset.
+// absTime is the full timestamp, in local time. The twt's own offset isn't
+// shown: many servers, twtxterd among them, stamp every twt in UTC, so the
+// offset often says nothing about where its author was.
 func absTime(t time.Time) string {
-	local := t.Local().Format("Mon Jan 2 2006 15:04")
-	_, off := t.Zone()
-	_, loff := t.Local().Zone()
-	if off != loff {
-		return local + " (" + t.Format("15:04 -07:00") + " author's time)"
-	}
-	return local
+	return t.Local().Format("Mon Jan 2 2006 15:04")
 }
 
 // shortURL abbreviates a URL for display.
