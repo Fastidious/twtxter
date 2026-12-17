@@ -21,6 +21,7 @@ import (
 	"git.mills.io/fastidious/twtxter/internal/media"
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/theme"
+	"git.mills.io/fastidious/twtxter/search"
 )
 
 type pane int
@@ -112,6 +113,7 @@ type App struct {
 
 	search      []*store.Twt
 	searchQuery string
+	searchDates string // how the search's dates read, "" without
 
 	overlays []overlay
 	toasts   []toast
@@ -267,6 +269,7 @@ type (
 	}
 	searchMsg struct {
 		query   string
+		dates   string // how its dates read
 		twts    []*store.Twt
 		err     error
 		refresh bool // the same search again, after a reload
@@ -470,7 +473,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, a.toast(toastErr, "Search: "+msg.err.Error()))
 			break
 		}
-		a.search, a.searchQuery = msg.twts, msg.query
+		a.search, a.searchQuery, a.searchDates = msg.twts, msg.query, msg.dates
 		if a.view.kind == vSearch {
 			a.view.query = ""
 		}
@@ -744,17 +747,30 @@ func (a *App) applyIndex(ix *core.Index) tea.Cmd {
 }
 
 // runSearch finds twts matching q in the background. A refresh updates
-// the results in place instead of opening them.
+// the results in place instead of opening them. Its dates are days here,
+// written in the order of the locale's dates.
 func (a *App) runSearch(q string, refresh bool) tea.Cmd {
 	st := a.svc.Store
 	return func() tea.Msg {
-		ids, err := st.Search(q, 300)
+		sq := search.Parse(q, search.Options{Loc: time.Local, DayFirst: search.DayFirst(timeLocale())})
+		ids, err := st.Search(sq, 300)
 		if err != nil {
 			return searchMsg{query: q, err: err, refresh: refresh}
 		}
 		twts, err := st.TwtsByIDs(ids)
-		return searchMsg{query: q, twts: twts, err: err, refresh: refresh}
+		return searchMsg{query: q, dates: sq.Dates, twts: twts, err: err, refresh: refresh}
 	}
+}
+
+// timeLocale is the locale dates are written in: LC_ALL, LC_TIME or LANG,
+// the first set.
+func timeLocale() string {
+	for _, k := range []string{"LC_ALL", "LC_TIME", "LANG"} {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // freshMentions returns the unread mentions in ix that weren't in the
@@ -1205,7 +1221,14 @@ func (a *App) listTitle(width int) (string, string) {
 	n := a.listUnread()
 	if n == 0 {
 		if a.view.kind == vSearch {
-			return title, a.st.muted.Render(fmt.Sprintf("%d results", len(a.search)))
+			n := fmt.Sprintf("%d results", len(a.search))
+			if len(a.search) == 1 {
+				n = "1 result"
+			}
+			if a.searchDates != "" {
+				n += " " + a.searchDates
+			}
+			return title, a.st.muted.Render(n)
 		}
 		return title, ""
 	}

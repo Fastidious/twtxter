@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +13,9 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite" // the "sqlite" driver, pure Go
 
+	"git.mills.io/fastidious/twtxter/search"
 	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
@@ -236,6 +238,42 @@ var migrations = []string{
 		is_on INTEGER NOT NULL,
 		UNIQUE (kind, key)
 	);`,
+	// #tags, as search.Tag keys them, for a search to find a tag and only
+	// it. Triggers keep them with each twt's text, through twt_tags.
+	`CREATE TABLE tags (
+		tag TEXT NOT NULL,
+		twt_id INTEGER NOT NULL REFERENCES twts(id) ON DELETE CASCADE,
+		PRIMARY KEY (tag, twt_id)
+	) WITHOUT ROWID;
+	CREATE INDEX tags_twt ON tags(twt_id);
+	CREATE TRIGGER tags_ai AFTER INSERT ON twts BEGIN
+		INSERT OR IGNORE INTO tags(tag, twt_id) SELECT value, new.id FROM json_each(twt_tags(new.text));
+	END;
+	CREATE TRIGGER tags_au AFTER UPDATE OF text ON twts BEGIN
+		DELETE FROM tags WHERE twt_id = old.id;
+		INSERT OR IGNORE INTO tags(tag, twt_id) SELECT value, new.id FROM json_each(twt_tags(new.text));
+	END;
+	INSERT OR IGNORE INTO tags(tag, twt_id) SELECT j.value, t.id FROM twts t, json_each(twt_tags(t.text)) j;`,
+}
+
+// twt_tags(text) is the #tags of a twt's text, as a JSON array of
+// search.Tag keys, for the tags table's triggers.
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("twt_tags", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		var text string
+		switch v := args[0].(type) {
+		case string:
+			text = v
+		case []byte:
+			text = string(v)
+		}
+		tags := search.TagsOf(text)
+		if tags == nil {
+			return "[]", nil
+		}
+		b, err := json.Marshal(tags)
+		return string(b), err
+	})
 }
 
 func (s *Store) migrate() error {

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"git.mills.io/fastidious/twtxter/search"
 	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
@@ -72,16 +73,44 @@ func (s *Store) TwtsByIDs(ids []int64) ([]*Twt, error) {
 		strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`) ORDER BY t.created DESC`, args...)
 }
 
-// Search runs a full-text query and returns matching twt IDs, best first.
+// Search finds the twts a search asks for, at most limit: those whose
+// text has its words, best first, or without words the newest first.
 // Twts that left their feed (kept only for their conversation) aren't
 // found.
-func (s *Store) Search(query string, limit int) ([]int64, error) {
-	match := ftsQuery(query)
-	if match == "" {
+func (s *Store) Search(q search.Query, limit int) ([]int64, error) {
+	if q.Empty() {
 		return nil, nil
 	}
-	rows, err := s.db.Query(`SELECT twts_fts.rowid FROM twts_fts JOIN twts t ON t.id = twts_fts.rowid
-		WHERE twts_fts MATCH ? AND (t.present = 1 OR t.archived = 1) ORDER BY rank LIMIT ?`, match, limit)
+	from, order := "twts t", "t.created DESC, t.id DESC"
+	where := []string{"(t.present = 1 OR t.archived = 1)"}
+	var args []any
+	if q.Words != "" {
+		match := ftsQuery(q.Words)
+		if match == "" {
+			return nil, nil
+		}
+		from, order = "twts_fts JOIN twts t ON t.id = twts_fts.rowid", "rank"
+		where = append(where, "twts_fts MATCH ?")
+		args = append(args, match)
+	}
+	for _, tag := range q.Tags {
+		where = append(where, "t.id IN (SELECT twt_id FROM tags WHERE tag = ?)")
+		args = append(args, tag)
+	}
+	if q.From != "" {
+		where = append(where, "t.feed_id IN (SELECT id FROM feeds WHERE lower(nick) = lower(?) OR lower(meta_nick) = lower(?))")
+		args = append(args, q.From, q.From)
+	}
+	if !q.Since.IsZero() {
+		where = append(where, "t.created >= ?")
+		args = append(args, q.Since.Unix())
+	}
+	if !q.Until.IsZero() {
+		where = append(where, "t.created < ?")
+		args = append(args, q.Until.Unix())
+	}
+	args = append(args, limit)
+	rows, err := s.db.Query("SELECT t.id FROM "+from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+order+" LIMIT ?", args...)
 	if err != nil {
 		return nil, err
 	}

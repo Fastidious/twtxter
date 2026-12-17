@@ -172,7 +172,7 @@ func (a *App) do(act Action) tea.Cmd {
 			a.raw[t.ID] = !a.raw[t.ID]
 		}
 	case ActSearch:
-		return a.prompt("Search twts", "words to find…", a.searchQuery, func(q string) tea.Cmd {
+		return a.prompt("Search twts", "words, #tags, from:nick, dates…", a.searchQuery, func(q string) tea.Cmd {
 			q = strings.TrimSpace(q)
 			if q == "" {
 				return nil

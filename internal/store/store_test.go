@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"git.mills.io/fastidious/twtxter/search"
 	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
@@ -105,11 +107,11 @@ func TestStoreLifecycle(t *testing.T) {
 	if err := s.SetBookmark(a.Hash, true); err != nil {
 		t.Errorf("bookmark not set")
 	}
-	ids, err := s.Search("hel", 10)
+	ids, err := s.Search(search.Parse("hel", search.Options{}), 10)
 	if err != nil || len(ids) != 1 {
 		t.Errorf("search: %v %v", ids, err)
 	}
-	if ids, err := s.Search(`"unbalanced (`, 10); err != nil || len(ids) != 0 {
+	if ids, err := s.Search(search.Parse(`"unbalanced (`, search.Options{}), 10); err != nil || len(ids) != 0 {
 		t.Errorf("search injection: %v %v", ids, err)
 	}
 	if err := s.RecordFetch(f.ID, FetchState{Status: 200, ETag: "x", NextFetch: time.Now().Add(time.Hour), OK: true}); err != nil {
@@ -160,7 +162,7 @@ func TestDeadTwts(t *testing.T) {
 	}
 	found := func(q string) int {
 		t.Helper()
-		ids, err := s.Search(q, 10)
+		ids, err := s.Search(search.Parse(q, search.Options{}), 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -303,6 +305,63 @@ func TestUnsupportedSchemeFeedsDueOnUpgrade(t *testing.T) {
 	for _, f := range due {
 		if f.Failures != 0 || f.URL == "https://c.example/twtxt.txt" {
 			t.Errorf("due: %+v", f)
+		}
+	}
+}
+
+// A #tag finds the twts that carry it, any case, and not those that only
+// say the word; dates and from: narrow a search to when and whom.
+func TestSearchTagsAndDates(t *testing.T) {
+	s, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	bob, ann := "https://bob.example/twtxt.txt", "https://ann.example/twtxt.txt"
+	bf, _ := s.UpsertFeed(bob, KindFollow, "bob")
+	af, _ := s.UpsertFeed(ann, KindFollow, "ann")
+	if _, err := s.ApplyFeed(ctx, bf.ID, twtxt.Metadata{}, bob, []IncomingTwt{
+		incoming(t, bob, "2024-11-05T10:00:00Z", "Learning #Go today"),
+		incoming(t, bob, "2025-12-07T10:00:00Z", "time to go home"),
+		incoming(t, bob, "2025-12-07T23:30:00Z", "#golang is not #go-lang"),
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyFeed(ctx, af.ID, twtxt.Metadata{}, ann, []IncomingTwt{
+		incoming(t, ann, "2025-12-07T12:00:00Z", "more #go please"),
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	texts := func(q string) []string {
+		t.Helper()
+		ids, err := s.Search(search.Parse(q, search.Options{DayFirst: true}), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		twts, err := s.TwtsByIDs(ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, tw := range twts {
+			out = append(out, tw.Text)
+		}
+		return out
+	}
+	for q, want := range map[string][]string{
+		"#go":                {"more #go please", "Learning #Go today"},
+		"#GO from:bob":       {"Learning #Go today"},
+		"#go-lang":           {"#golang is not #go-lang"},
+		"7 Dec 2025":         {"#golang is not #go-lang", "more #go please", "time to go home"},
+		"go 07-12-2025":      {"#golang is not #go-lang", "more #go please", "time to go home"},
+		"#go since Dec 2025": {"more #go please"},
+		"before 2025":        {"Learning #Go today"},
+		"#nothing":           nil,
+	} {
+		got := texts(q)
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("%q found %q, want %q", q, got, want)
 		}
 	}
 }

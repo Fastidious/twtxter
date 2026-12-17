@@ -41,7 +41,7 @@ A terminal client for [twtxt](https://twtxt.dev), the decentralised microblog ma
 - **Unambiguous names:** nicks aren't unique, so authors show with their domain (`xuu xuu.example`). Inline, the domain appears only when two known feeds share a nick (`@xuu@pod.example`), and the composer never guesses which one a typed `@xuu` means.
 - **Markdown** (the yarn subset): **bold**, _italic_, `code`, code blocks, quotes, lists, links and images. Links are numbered, opened with `o`, and clickable (OSC 8).
 - **Images everywhere:** Kitty graphics in kitty and Ghostty, half-blocks elsewhere, and iTerm2 or Sixel in the image viewer (`i`) where supported. Feeds without an avatar get a generated pixel-art one in the author's colors.
-- **Search** (FTS5), bookmarks, mutes, keyword and regex filters, and a timeline grouped by conversation (`g`).
+- **Search** (FTS5) by words, exact #tags, `from:nick` and dates (`7 Dec 2025`, `Nov 2024`, `2024`, `since Nov 2024`, `before 2025`), bookmarks, mutes, keyword and regex filters, and a timeline grouped by conversation (`g`).
 
 ### Threads
 
