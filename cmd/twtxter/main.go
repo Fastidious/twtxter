@@ -38,7 +38,7 @@ var version string
 // devVersion is the latest release. Builds made between releases report
 // it, next to their commit. scripts/release.sh refuses to tag a version
 // this doesn't name, so bump it in the commit that gets released.
-const devVersion = "0.9.1"
+const devVersion = "0.9.2"
 
 // pseudoVersion matches the tail of a Go pseudo-version
 // (v0.1.1-0.20261202010023-0f99e0f7e878): a build between releases.
