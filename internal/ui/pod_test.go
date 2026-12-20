@@ -542,14 +542,14 @@ func TestConnectDeniedOrUnreachable(t *testing.T) {
 	code, _ := c.client.Connect(context.Background(), "x")
 	c.update(connectCodeMsg{c, c.gen, code, nil})
 	c.update(connectPollMsg{c, c.gen, pod.Connected{}, &pod.Error{Status: 403, Code: pod.CodeDenied}})
-	if s := ansi.Strip(c.view()); c.step != connectFailed || !strings.Contains(s, "denied") {
+	if s := ansi.Strip(c.view(0)); c.step != connectFailed || !strings.Contains(s, "denied") {
 		t.Errorf("denied:\n%s", s)
 	}
 	p.Close()
 	c.ask(p.URL)
 	_, err := c.client.Connect(context.Background(), "x")
 	c.update(connectCodeMsg{c, c.gen, pod.Code{}, err})
-	if s := ansi.Strip(c.view()); c.step != connectAddress || !strings.Contains(s, "✗ Can't reach "+pod.Host(p.URL)+": connection refused") {
+	if s := ansi.Strip(c.view(0)); c.step != connectAddress || !strings.Contains(s, "✗ Can't reach "+pod.Host(p.URL)+": connection refused") {
 		t.Errorf("unreachable:\n%s", s)
 	}
 }

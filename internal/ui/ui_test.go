@@ -650,6 +650,80 @@ func TestMetadataFormHasFixedHeight(t *testing.T) {
 	}
 }
 
+// On a terminal too short for it, a form takes the terminal's height, and
+// its intro and fields scroll to keep the focused field in view. The title,
+// the hint and the keys stay put.
+func TestTallFormsScroll(t *testing.T) {
+	for name, open := range map[string]func(a *App) tea.Cmd{
+		"metadata":   (*App).openMetaEditor,
+		"publishing": (*App).openPublishSettings,
+		"sync":       (*App).openSyncSettings,
+		"connect":    (*App).openConnect,
+	} {
+		for _, sz := range [][2]int{{80, 20}, {80, 24}, {80, 30}, {160, 48}} {
+			t.Run(fmt.Sprintf("%s %dx%d", name, sz[0], sz[1]), func(t *testing.T) {
+				h := newHarness(t, media.ProtoIdenticon)
+				h.size(sz[0], sz[1])
+				open(h.app)
+				var fm *form
+				switch o := h.app.overlays[0].(type) {
+				case *formOverlay:
+					fm = o.fm
+				case *publishOverlay:
+					fm = o.fm
+				case *connectOverlay:
+					fm = o.c.form
+				}
+				fm.fields[0].input.SetValue(strings.Repeat("long ", 50))
+				tall := lipgloss.Height(fm.view(0)) > sz[1]
+				if long := name == "metadata" || name == "publishing"; long && tall != (sz[1] < 48) {
+					t.Fatalf("too tall for the terminal: %v", tall)
+				}
+				check := func() {
+					t.Helper()
+					f := fm.fields[fm.cur]
+					v := ansi.Strip(h.app.overlays[0].View(h.app))
+					if got := lipgloss.Height(v); got > sz[1] || (tall && got != sz[1]) {
+						t.Errorf("%s: %d rows on a terminal of %d", f.label, got, sz[1])
+					}
+					for _, want := range []string{fm.title, "▌ " + f.label, strings.Join(strings.Fields(f.hint)[:3], " "), "esc cancel"} {
+						if !strings.Contains(v, want) {
+							t.Errorf("%s: no %q in\n%s", f.label, want, v)
+						}
+					}
+					rows := 2 // its label and value
+					if f.area != nil {
+						rows = 1 + f.area.Height()
+					}
+					if got := strings.Count(v, "▌ "); got != rows {
+						t.Errorf("%s: %d of its %d rows in view", f.label, got, rows)
+					}
+					if fm.cur == 0 && !strings.Contains(v, strings.Join(strings.Fields(fm.intro)[:3], " ")) && sz[1] >= 24 {
+						t.Errorf("%s: no intro in\n%s", f.label, v)
+					}
+					if up := strings.Contains(v, "↑ more"); up != (fm.top > 0) || (up && !tall) {
+						t.Errorf("%s: ↑ more = %v with top %d", f.label, up, fm.top)
+					}
+					if down := strings.Contains(v, "↓ more"); (fm.cur == len(fm.fields)-1 || !tall) && down {
+						t.Errorf("%s: ↓ more past the last field", f.label)
+					} else if fm.cur == 0 && tall && len(fm.fields) > 1 && !down {
+						t.Errorf("%s: no ↓ more", f.label)
+					}
+				}
+				check()
+				for fm.cur < len(fm.fields)-1 {
+					h.key("tab")
+					check()
+				}
+				for fm.cur > 0 {
+					h.key("up")
+					check()
+				}
+			})
+		}
+	}
+}
+
 func TestPalette(t *testing.T) {
 	h := newHarness(t, media.ProtoIdenticon)
 	h.size(160, 48)

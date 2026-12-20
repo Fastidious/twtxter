@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"git.mills.io/fastidious/twtxter/internal/config"
@@ -537,5 +538,23 @@ func TestImportFollows(t *testing.T) {
 	}
 	if len(h.app.toasts) != n+1 || !strings.Contains(h.app.toasts[n].text, "You follow all 2 feeds") {
 		t.Errorf("toasts: %+v", h.app.toasts[n:])
+	}
+}
+
+// The setup forms fit a short terminal too (see form.view).
+func TestSetupFormsFitShortTerminals(t *testing.T) {
+	m := newSetup(config.Paths{ConfigFile: "/tmp/config.toml", DataDir: "/tmp"}, "test", nil, nil)
+	m.step = stepWhere
+	full := lipgloss.Height(m.render())
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: full - 3})
+	for _, want := range []string{"Your feed's public URL", "Local feed file"} {
+		v := ansi.Strip(m.render())
+		if got := lipgloss.Height(v); got != m.h {
+			t.Errorf("%d rows on a terminal of %d", got, m.h)
+		}
+		if !strings.Contains(v, "▌ "+want) || !strings.Contains(v, "enter continue") {
+			t.Errorf("no focused %q, or no keys, in\n%s", want, v)
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	}
 }

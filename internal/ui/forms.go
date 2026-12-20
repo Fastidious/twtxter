@@ -67,6 +67,7 @@ type form struct {
 	fields []*field
 	cur    int
 	width  int
+	top    int // first row of the fields shown, when they don't all fit
 	err    string
 	submit func(vals []string) (tea.Cmd, string) // returns an error message to keep the form open
 
@@ -198,20 +199,30 @@ func (fm *form) move(d int) {
 	fm.fields[fm.cur].focus(true)
 }
 
-func (fm *form) view() string {
+// minFormRows is the least of the fields a form shows, however short the
+// terminal: the tallest field and the row after it.
+const minFormRows = 5
+
+// view draws the form in at most maxH rows (0: as many as it takes). When
+// that's too few, the intro and the fields scroll to keep the focused field
+// in view, between the title and the hints.
+func (fm *form) view(maxH int) string {
 	st := fm.st
-	var parts []string
+	var body []string
 	if fm.intro != "" {
-		parts = append(parts, strings.Join(wrapStyled(st.muted, fm.intro, fm.width-4), "\n"), "")
+		body = strings.Split(strings.Join(wrapStyled(st.muted, fm.intro, fm.width-4), "\n"), "\n")
+		body = append(body, "")
 	}
+	from, to := 0, 0 // the focused field's rows in body
 	for i, f := range fm.fields {
+		start := len(body)
 		label := st.muted.Render(f.label)
 		marker := "  "
 		if i == fm.cur {
 			label = st.titleFocus.Render(f.label)
 			marker = st.accent.Render("▌ ")
 		}
-		parts = append(parts, marker+label)
+		body = append(body, marker+label)
 		var v string
 		switch {
 		case f.choices != nil:
@@ -222,9 +233,12 @@ func (fm *form) view() string {
 			v = f.input.View()
 		}
 		for _, l := range strings.Split(v, "\n") {
-			parts = append(parts, marker+l)
+			body = append(body, marker+l)
 		}
-		parts = append(parts, "")
+		if i == fm.cur {
+			from, to = start, len(body)
+		}
+		body = append(body, "")
 	}
 	// The focused field's hint lives in one area at the bottom, as tall as
 	// the longest hint, with a line reserved for errors: the form keeps the
@@ -245,7 +259,7 @@ func (fm *form) view() string {
 	for len(hint) < rows {
 		hint = append(hint, "")
 	}
-	parts = append(parts, hint...)
+	parts := hint
 	errLine := ""
 	if fm.err != "" {
 		errLine = st.err.Render(ansi.Truncate("✗ "+fm.err, fm.width-4, "…"))
@@ -268,7 +282,34 @@ func (fm *form) view() string {
 	if footer == "" {
 		footer = "↑↓ or ⇥/⇧⇥ move between fields · ctrl+s save · esc cancel"
 	}
-	return modalWith(st, fm.title, strings.Join(parts, "\n"), footer, fm.width)
+	// The rows after the title and after the fields are blank, or say that
+	// there's more that way.
+	render := func(up string, body []string) string {
+		rows := append([]string{st.titleFocus.Render(fm.title), up}, body...)
+		return modalWith(st, "", strings.Join(append(rows, parts...), "\n"), footer, fm.width)
+	}
+	full := render("", body)
+	over := lipgloss.Height(full) - maxH
+	if maxH <= 0 || over <= 0 {
+		fm.top = 0
+		return full
+	}
+	last := len(body) - 1 // the blank row after the fields
+	shown := min(max(len(body)-over, minFormRows)-1, last)
+	if fm.cur == 0 {
+		from = 0 // the intro comes with the first field
+	}
+	from = max(from, to-shown)
+	fm.top = min(max(min(fm.top, from), to-shown), last-shown)
+	up, down := "", ""
+	if fm.top > 0 {
+		up = "  " + st.faint.Render("↑ more")
+	}
+	end := fm.top + shown
+	if end < last {
+		down = "  " + st.faint.Render("↓ more")
+	}
+	return render(up, append(body[fm.top:end:end], down))
 }
 
 // choiceView renders a choice as "● Off   ○ On".
@@ -309,7 +350,7 @@ func modalWith(st *styles, title, body, footer string, width int) string {
 type formOverlay struct{ fm *form }
 
 func (o *formOverlay) Update(a *App, msg tea.Msg) (bool, tea.Cmd) { return o.fm.update(msg) }
-func (o *formOverlay) View(a *App) string                         { return o.fm.view() }
+func (o *formOverlay) View(a *App) string                         { return o.fm.view(a.height) }
 func (o *formOverlay) position(a *App, w, h int) (int, int) {
 	return max((a.width-w)/2, 0), max((a.height-h)/4, 0)
 }

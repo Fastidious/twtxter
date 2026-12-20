@@ -291,7 +291,8 @@ func (c *connector) noCode(err error) string {
 	return podSays(err, c.client)
 }
 
-func (c *connector) view() string {
+// view draws the connector, its form in at most maxH rows (see form.view).
+func (c *connector) view(maxH int) string {
 	st := c.st
 	inner := c.width - 4
 	para := func(text string) string { return strings.Join(wrapStyled(st.muted, text, inner), "\n") }
@@ -320,7 +321,7 @@ func (c *connector) view() string {
 	case connectFailed:
 		return modalWith(st, "Not connected to "+c.client.Host(), para(c.why)+"\n", "enter try again · esc back", c.width)
 	}
-	return c.form.view()
+	return c.form.view(maxH)
 }
 
 // connectOverlay is the connector in the interface.
@@ -348,7 +349,7 @@ func (o *connectOverlay) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 	return done, cmd
 }
 
-func (o *connectOverlay) View(a *App) string { return o.c.view() }
+func (o *connectOverlay) View(a *App) string { return o.c.view(a.height) }
 
 func (o *connectOverlay) onClose(a *App) tea.Cmd {
 	o.c.end()

@@ -920,9 +920,9 @@ func (m *setupModel) render() string {
 	case stepStart:
 		return m.startView()
 	case stepConnect:
-		return m.conn.view()
+		return m.conn.view(m.h)
 	case stepYou:
-		return m.you.view()
+		return m.you.view(m.h)
 	case stepChecking:
 		body := st.accent.Render(spinFrames[m.frame%len(spinFrames)]) + " " + st.muted.Render("Looking for your feed at "+hostOf(m.url)+"…")
 		keys := "esc back"
@@ -946,5 +946,5 @@ func (m *setupModel) render() string {
 		}
 		return modalWith(st, m.title(), para(text), "enter restore it · esc quit", setupWidth)
 	}
-	return m.where.view()
+	return m.where.view(m.h)
 }

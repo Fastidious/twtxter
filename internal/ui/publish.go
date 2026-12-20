@@ -124,7 +124,7 @@ func (o *publishOverlay) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 	return o.fm.update(msg)
 }
 
-func (o *publishOverlay) View(a *App) string { return o.fm.view() }
+func (o *publishOverlay) View(a *App) string { return o.fm.view(a.height) }
 
 func (o *publishOverlay) position(a *App, w, h int) (int, int) {
 	return max((a.width-w)/2, 0), max((a.height-h)/4, 0)
