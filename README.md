@@ -127,7 +127,7 @@ twtxter copies the account and keeps it up to date while open:
 - **Pod view (`8`):** what everyone on the pod writes, followed or not. It opens as a plain list whatever `ui.timeline` says; `g` groups it until you open it again.
 - **Posting:** twts, replies, edits and deletions go to the pod, which publishes them. With a publishing delay set on the pod, the status bar counts down and `P` publishes at once.
 - **Offline:** everything copied stays readable and searchable. Read marks, bookmarks and mutes are sent when the pod is back. Posting, editing and following need the pod: what can't be sent comes back to retry or keep as a draft.
-- **Your profile (`M`):** description and links. The avatar and the rest are in the pod's settings.
+- **Your profile (`M`):** description, links and, with twtxterd v0.3.5 or later, whether the pod names its software in your feed (**Client**). The avatar and the rest are in the pod's settings.
 
 Your local feed is left alone meanwhile: `[me]`, `[publish]` and the feed file stay as they are, and no hook runs. "Disconnect from…" in the palette brings it back; for a computer you no longer have, disconnect it under Connected apps in the pod's settings.
 
@@ -289,7 +289,7 @@ twtxter writes a commented `config.toml` on the first run (not [on a shared serv
 | `pod.url`, `pod.nick` | — | the [pod](#on-a-pod) account in use, written by connecting and removed by disconnecting; `me` and `publish` wait meanwhile |
 | `publish.hook`, `publish.timeout` | `""`, `"60s"` | see [Publishing](#publishing) |
 | `publish.delay`, `publish.delay_for` | `false`, `"3m"` | see [Delaying new twts](#delaying-new-twts) |
-| `publish.stamp_client` | `true` | write `# client = twtxter/<version>` into your feed with each save. `false` removes that line on the next save. **Client** in the metadata form (`M`) switches it and saves your feed at once |
+| `publish.stamp_client` | `true` | write `# client = twtxter/<version>` into your feed file with each save. `false` removes that line on the next save. **Client** in the metadata form (`M`) switches it and saves your feed at once. [On a pod](#on-a-pod), the pod writes the line and has its own setting |
 | `sync.interval` | `"10m"` | minimum time between fetches of a feed (at least `1m`). The palette's "Sync settings…" changes it, `sync.respect_refresh` and `discovery.peek_interval` without a restart |
 | `sync.respect_refresh` | `true` | honor a feed's longer `# refresh` (up to a day) |
 | `sync.concurrency`, `sync.timeout` | `8`, `"20s"` | parallel fetches and per-request timeout |

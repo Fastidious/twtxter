@@ -369,6 +369,14 @@ func (p *Pod) SavedProfile() pod.Profile {
 	return p.prof
 }
 
+// StampsClient gives the account the "# client" setting, which older pods
+// don't have.
+func (p *Pod) StampsClient(on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.prof.StampClient = &on
+}
+
 // Streams is how many event streams are open.
 func (p *Pod) Streams() int {
 	p.mu.Lock()
@@ -599,7 +607,11 @@ func (p *Pod) release(w http.ResponseWriter, r *http.Request) {
 
 func (p *Pod) profile(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "PUT" {
-		p.prof = body[pod.Profile](r)
+		in := body[pod.Profile](r)
+		if in.StampClient == nil || p.prof.StampClient == nil {
+			in.StampClient = p.prof.StampClient
+		}
+		p.prof = in
 		p.feeds[0].Description, p.feeds[0].Links = p.prof.Description, p.prof.Links
 	}
 	answer(w, 200, p.prof)

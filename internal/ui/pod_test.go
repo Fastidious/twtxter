@@ -479,6 +479,58 @@ func TestPodProfile(t *testing.T) {
 	}
 }
 
+// "Client" is in the profile of an account whose pod has the setting, once
+// the pod has said how it's set, and is left alone otherwise.
+func TestPodProfileClient(t *testing.T) {
+	h := newPodHarness(t)
+	h.sync()
+	ctrlS := tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
+	open := func() (*form, tea.Cmd) {
+		t.Helper()
+		cmd := h.app.do(ActMetadata)
+		return h.app.overlays[0].(*formOverlay).fm, cmd
+	}
+	save := func() {
+		t.Helper()
+		_, cmd := h.app.Update(ctrlS)
+		h.sent(cmd)
+	}
+
+	// An older pod has no such setting.
+	fm, answer := open()
+	h.app.Update(answer())
+	if len(fm.fields) != 2 {
+		t.Fatalf("%d fields on a pod without the setting", len(fm.fields))
+	}
+	save()
+	if p := h.pod.SavedProfile(); p.StampClient != nil {
+		t.Errorf("saved %+v", p)
+	}
+
+	h.pod.StampsClient(true)
+	for _, want := range []bool{false, true} {
+		fm, answer = open()
+		h.app.Update(answer())
+		if s := h.screen(); !strings.Contains(s, "Client") || (fm.fields[2].value() == clientOn) == want {
+			t.Fatalf("want Client, at %v:\n%s", !want, s)
+		}
+		h.key("up", "right") // the last field, switched
+		save()
+		if p := h.pod.SavedProfile(); p.StampClient == nil || *p.StampClient != want {
+			t.Errorf("saved %+v, want %v", p, want)
+		}
+	}
+
+	// Saved before the pod answered: the rest is saved, and this stays.
+	h.pod.StampsClient(false)
+	fm, _ = open()
+	fm.fields[0].area.SetValue("quick")
+	save()
+	if p := h.pod.SavedProfile(); p.Description != "quick" || p.StampClient == nil || *p.StampClient {
+		t.Errorf("saved %+v", p)
+	}
+}
+
 func TestConnectFromTheInterface(t *testing.T) {
 	p := podtest.New("ada")
 	defer p.Close()

@@ -339,6 +339,14 @@ func (a *App) quitPod() tea.Cmd {
 
 // Your profile.
 
+// podProfileMsg is what the pod says of your profile that this computer's
+// copy of the account doesn't: whether it names its software in your feed.
+// nil when it has no such setting, or didn't answer.
+type podProfileMsg struct {
+	fm    *form
+	stamp *bool
+}
+
 // openPodProfile edits what an app can change of your feed on the pod.
 func (a *App) openPodProfile() tea.Cmd {
 	md, err := a.svc.OwnMetadata()
@@ -356,11 +364,39 @@ func (a *App) openPodProfile() tea.Cmd {
 			return nil, msg
 		}
 		svc, nmd := a.svc, core.Metadata{Description: v[0], Links: links}
+		if len(v) > 2 { // see onPodProfile
+			stamp := v[2] == clientOn
+			nmd.StampClient = &stamp
+		}
 		return a.send(o, func(ctx context.Context) (core.Change, error) { return svc.SetMetadata(ctx, nmd) }), ""
 	}
 	fm.start()
 	a.overlays = append(a.overlays, o)
-	return nil
+	client := a.svc.Pod
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		p, err := client.Profile(ctx)
+		if err != nil {
+			return podProfileMsg{fm: fm} // saving says what's wrong
+		}
+		return podProfileMsg{fm, p.StampClient}
+	}
+}
+
+// onPodProfile adds "Client" to the profile form once the pod has said how
+// it's set. A form saved before that leaves the setting alone.
+func (a *App) onPodProfile(msg podProfileMsg) {
+	if msg.stamp == nil {
+		return
+	}
+	client := clientOff
+	if *msg.stamp {
+		client = clientOn
+	}
+	msg.fm.addChoice("Client",
+		"←→ switch. On: the pod names its software and version in your feed, in a # client line. Off: it leaves that line out.",
+		[]string{clientOff, clientOn}, client)
 }
 
 // Disconnecting.

@@ -411,6 +411,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sentMsg:
 		cmds = append(cmds, a.onSent(msg))
 
+	case podProfileMsg:
+		a.onPodProfile(msg)
+
 	case disconnectedMsg:
 		cmds = append(cmds, a.onDisconnected(msg))
 

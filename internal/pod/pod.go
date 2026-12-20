@@ -482,6 +482,9 @@ type Profile struct {
 	Description   string `json:"description"`
 	Links         []Link `json:"links"`
 	FollowsPublic bool   `json:"followsPublic"`
+	// StampClient: the pod names its software in their feed, in "# client".
+	// nil on a pod that has no such setting.
+	StampClient *bool `json:"stampClient,omitempty"`
 }
 
 // Profile reads the account's.

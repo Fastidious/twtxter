@@ -272,8 +272,9 @@ func (s *Service) podMetadata() (Metadata, error) {
 	}, nil
 }
 
-// podSetMetadata saves your feed's description and links. The pod decides
-// the rest, such as the nick and avatar: they're set on the web.
+// podSetMetadata saves your feed's description and links, and whether the
+// pod names its software in it. The pod decides the rest, such as the nick
+// and avatar: they're set on the web.
 func (s *Service) podSetMetadata(ctx context.Context, md Metadata) (Change, error) {
 	var m twtxt.Metadata
 	for _, l := range md.Links {
@@ -287,6 +288,9 @@ func (s *Service) podSetMetadata(ctx context.Context, md Metadata) (Change, erro
 		p.Description, p.Links = md.Description, nil
 		for _, l := range m.Links() {
 			p.Links = append(p.Links, pod.Link{Title: l.Text, URL: l.URL})
+		}
+		if md.StampClient != nil {
+			p.StampClient = md.StampClient
 		}
 		return s.Pod.SetProfile(ctx, p)
 	})

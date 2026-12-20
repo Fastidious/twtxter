@@ -301,6 +301,9 @@ type Metadata struct {
 	Description string
 	Links       []string // "text url"
 	Refresh     string
+	// StampClient, on a pod: whether it names its software in your feed.
+	// nil leaves that as it is.
+	StampClient *bool
 }
 
 // OwnMetadata reads your feed's editable metadata.
