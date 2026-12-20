@@ -36,6 +36,7 @@ timeout = "60s"
 # change meanwhile is published with them.
 delay = false
 delay_for = "3m"          # between 10s and 1h
+stamp_client = true       # name twtxter and its version in your feed ("# client = ...")
 
 [sync]
 interval = "10m"          # minimum time between fetches of a feed

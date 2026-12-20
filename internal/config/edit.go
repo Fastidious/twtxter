@@ -43,6 +43,13 @@ func SetSync(path string, interval time.Duration, respectRefresh bool, peekInter
 	})
 }
 
+// SetStampClient updates [publish] stamp_client in place.
+func SetStampClient(path string, on bool) error {
+	return edit(path, func(lines []string) []string {
+		return setKey(lines, "publish", "stamp_client", strconv.FormatBool(on))
+	}, func(c *Config) bool { return c.Publish.StampClient == on })
+}
+
 // SetMeURL updates [me] url in place.
 func SetMeURL(path, url string) error {
 	return edit(path, func(lines []string) []string {

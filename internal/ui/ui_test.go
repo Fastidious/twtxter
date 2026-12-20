@@ -769,6 +769,61 @@ func TestPublishingSettings(t *testing.T) {
 	}
 }
 
+// "Client" in the metadata form turns the "# client" line off and on: in
+// the config, and in the feed with the same save. Saving the publishing
+// settings keeps the choice.
+func TestMetadataClientToggle(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := config.WriteNew(cfgPath, h.app.cfg.Me, ""); err != nil {
+		t.Fatal(err)
+	}
+	h.app.cfg.Path = cfgPath
+	ctrlS := tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
+
+	for _, on := range []bool{true, false, true} {
+		h.key("M")
+		o := h.app.overlays[len(h.app.overlays)-1].(*formOverlay)
+		last := o.fm.fields[len(o.fm.fields)-1]
+		if last.label != "Client" {
+			t.Fatalf("the last field is %q", last.label)
+		}
+		if (last.value() == clientOn) != h.app.cfg.Publish.StampClient {
+			t.Fatalf("the form says %s, the config %v", last.value(), h.app.cfg.Publish.StampClient)
+		}
+		h.key("up") // from the first field to the last
+		if on != h.app.cfg.Publish.StampClient {
+			h.key("right")
+		}
+		_, cmd := h.app.Update(ctrlS)
+		if len(h.app.overlays) != 0 {
+			t.Fatalf("the form didn't save: %q", o.fm.err)
+		}
+		if change, ok := cmd().(changeMsg); !ok || change.err != nil {
+			t.Fatalf("saving gave %+v", change)
+		}
+		ff, _ := h.svc.LoadOwn()
+		want := ""
+		if on {
+			want = "twtxter/test"
+		}
+		if got := ff.Parse().Meta.Get("client"); got != want {
+			t.Errorf("on=%v: the feed's client is %q, want %q", on, got, want)
+		}
+
+		h.app.openPublishSettings()
+		h.app.Update(ctrlS)
+		if len(h.app.overlays) != 0 {
+			t.Fatal("the publishing settings didn't save")
+		}
+		cfg, warnings, err := config.Load(cfgPath)
+		if err != nil || len(warnings) > 0 || cfg.Publish.StampClient != on || h.app.cfg.Publish.StampClient != on {
+			t.Errorf("on=%v: saved %v, in use %v, warnings %v, err %v", on, cfg.Publish.StampClient, h.app.cfg.Publish.StampClient, warnings, err)
+		}
+	}
+}
+
 func TestMetadataFeedURLChange(t *testing.T) {
 	h := newHarness(t, media.ProtoIdenticon)
 	h.size(160, 48)

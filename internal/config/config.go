@@ -51,6 +51,9 @@ type Publish struct {
 	// they can still be edited or deleted before anyone sees them.
 	Delay    bool     `toml:"delay"`
 	DelayFor Duration `toml:"delay_for"`
+	// StampClient writes "# client = twtxter/<version>" into your feed with
+	// each save.
+	StampClient bool `toml:"stamp_client"`
 }
 
 // Bounds of publish.delay_for.
@@ -168,7 +171,7 @@ type Config struct {
 // Default returns the built-in defaults.
 func Default() *Config {
 	return &Config{
-		Publish: Publish{Timeout: dur(60 * time.Second), DelayFor: dur(3 * time.Minute)},
+		Publish: Publish{Timeout: dur(60 * time.Second), DelayFor: dur(3 * time.Minute), StampClient: true},
 		Sync: Sync{
 			Interval:       dur(10 * time.Minute),
 			Concurrency:    8,

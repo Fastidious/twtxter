@@ -16,6 +16,7 @@ import (
 	"git.mills.io/fastidious/twtxter/fetch"
 	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
+	"git.mills.io/fastidious/twtxter/twtxt"
 )
 
 // field is one form field: a single-line input, a multi-line area, or a
@@ -344,9 +345,16 @@ func (a *App) openMetaEditor() tea.Cmd {
 	fm.addInput("Other URLs", "Mirrors of this feed (space separated), e.g. the same file served over Gemini or Gopher.", "gemini://…  gopher://…", strings.Join(extra, " "))
 	fm.addArea("Links", linksHint, strings.Join(md.Links, "\n"), a.dark)
 	fm.addInput("Refresh", "Seconds clients should wait between fetches (optional).", "3600", md.Refresh)
+	client := clientOff
+	if a.cfg.Publish.StampClient {
+		client = clientOn
+	}
+	fm.addChoice("Client",
+		"←→ switch. On: each save writes # client = "+twtxt.ClientID(a.version)+" in your feed. Off: twtxter takes that line out.",
+		[]string{clientOff, clientOn}, client)
 	confirmURL := false
 	fm.submit = func(v []string) (tea.Cmd, string) {
-		nick, feedURL, avatar, desc, others, linkText, refresh := v[0], v[1], v[2], v[3], v[4], v[5], v[6]
+		nick, feedURL, avatar, desc, others, linkText, refresh, stamp := v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7] == clientOn
 		if strings.ContainsAny(nick, " \t") {
 			return nil, "Nicks can't contain spaces"
 		}
@@ -376,6 +384,15 @@ func (a *App) openMetaEditor() tea.Cmd {
 			}
 			a.cfg.Me.URL = feedURL
 		}
+		// Before the save below, which writes the line or takes it out.
+		if stamp != a.cfg.Publish.StampClient {
+			if a.cfg.Path != "" {
+				if err := config.SetStampClient(a.cfg.Path, stamp); err != nil {
+					return nil, err.Error()
+				}
+			}
+			a.cfg.Publish.StampClient = stamp
+		}
 		urls := append([]string{feedURL}, strings.Fields(others)...)
 		nmd := core.Metadata{Nick: nick, Avatar: avatar, Description: desc, URLs: urls, Links: links, Refresh: refresh}
 		svc := a.svc
@@ -385,6 +402,12 @@ func (a *App) openMetaEditor() tea.Cmd {
 	a.overlays = append(a.overlays, &formOverlay{fm})
 	return nil
 }
+
+// The choices of "Client".
+const (
+	clientOff = "Off"
+	clientOn  = "On"
+)
 
 const linksHint = "One per line: text, then URL. e.g. \"Blog https://example.com\""
 

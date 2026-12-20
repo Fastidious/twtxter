@@ -69,6 +69,8 @@ func (a *App) openPublishSettings() tea.Cmd {
 			Timeout:  config.Duration{Duration: timeout},
 			Delay:    v[2] == delayOn,
 			DelayFor: config.Duration{Duration: delayFor},
+			// Set in the feed's metadata form.
+			StampClient: a.cfg.Publish.StampClient,
 		}
 		if err := config.SetPublish(a.cfg.Path, p); err != nil {
 			return nil, err.Error()

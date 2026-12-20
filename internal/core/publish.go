@@ -51,7 +51,9 @@ var ErrEmpty = errors.New("nothing to post")
 
 // mutate loads, edits and saves the local feed under the own-feed lock.
 // Every save also stamps "# client = twtxter/<version>", so the field names
-// the version that last wrote the feed and follows each upgrade.
+// the version that last wrote the feed and follows each upgrade. With
+// publish.stamp_client off it takes that stamp out instead, and leaves a
+// "# client" naming anything else alone.
 func (s *Service) mutate(fn func(ff *twtxt.FeedFile) (Change, error)) (Change, error) {
 	if s.Pod != nil {
 		return Change{}, errors.New("your feed is on " + s.Pod.Host() + ": change that there")
@@ -71,7 +73,12 @@ func (s *Service) mutate(fn func(ff *twtxt.FeedFile) (Change, error)) (Change, e
 	if err != nil {
 		return ch, err
 	}
-	if s.Version != "" {
+	switch {
+	case !s.Cfg.Publish.StampClient:
+		ff.RemoveFields("client", func(v string) bool {
+			return strings.HasPrefix(v, twtxt.ClientID(""))
+		})
+	case s.Version != "":
 		ff.SetField("client", twtxt.ClientID(s.Version))
 	}
 	if err := saveFile(s.Cfg.Me.FeedFile, ff.Bytes()); err != nil {

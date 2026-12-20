@@ -19,7 +19,7 @@ func TestSetPublish(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "config.toml")
 			os.WriteFile(p, []byte(content), 0o600)
-			want := Publish{Hook: hook, Timeout: dur(90 * time.Second), Delay: true, DelayFor: dur(5 * time.Minute)}
+			want := Publish{Hook: hook, Timeout: dur(90 * time.Second), Delay: true, DelayFor: dur(5 * time.Minute), StampClient: true}
 			if err := SetPublish(p, want); err != nil {
 				t.Fatal(err)
 			}
@@ -197,6 +197,38 @@ func TestSetHideBots(t *testing.T) {
 	}
 	if cfg, _, _ := Load(p); cfg.UI.HideBots {
 		t.Error("hide_bots still true after setting it back to false")
+	}
+}
+
+func TestSetStampClient(t *testing.T) {
+	me := Me{Nick: "me", URL: "https://me.example/twtxt.txt", FeedFile: "/tmp/t.txt"}
+	for name, content := range map[string]string{
+		"rendered template":   Render(me, "my hook"),
+		"from before the key": "[me]\nnick = \"me\"\n\n[publish]\nhook = \"my hook\" # keep me\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "config.toml")
+			os.WriteFile(p, []byte(content), 0o644)
+			if cfg, _, err := Load(p); err != nil || !cfg.Publish.StampClient {
+				t.Fatalf("not on by default: %+v, err %v", cfg.Publish, err)
+			}
+			for _, on := range []bool{false, true} {
+				if err := SetStampClient(p, on); err != nil {
+					t.Fatal(err)
+				}
+				cfg, warnings, err := Load(p)
+				if err != nil || len(warnings) > 0 || cfg.Publish.StampClient != on || cfg.Publish.Hook != "my hook" {
+					t.Fatalf("set to %v: %+v, warnings %v, err %v", on, cfg.Publish, warnings, err)
+				}
+			}
+			b, _ := os.ReadFile(p)
+			if n := strings.Count(string(b), "stamp_client ="); n != 1 {
+				t.Errorf("%d stamp_client lines:\n%s", n, b)
+			}
+			if strings.Contains(content, "# keep me") && !strings.Contains(string(b), "# keep me") {
+				t.Errorf("lost a comment:\n%s", b)
+			}
+		})
 	}
 }
 

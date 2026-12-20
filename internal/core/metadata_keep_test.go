@@ -58,3 +58,37 @@ func TestClientFieldFollowsVersion(t *testing.T) {
 		t.Fatalf("want one client line for 9.9.9:\n%s", b)
 	}
 }
+
+// With stamp_client off, a save takes twtxter's "# client" out, whichever
+// version wrote it, and leaves one naming something else alone.
+func TestClientFieldOff(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	read := func() string {
+		b, _ := os.ReadFile(fx.svc.Cfg.Me.FeedFile)
+		return string(b)
+	}
+	if _, err := fx.svc.Post(ctx, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read(), "# client = twtxter/test\n") {
+		t.Fatalf("no stamp to take out:\n%s", read())
+	}
+	fx.svc.Cfg.Publish.StampClient = false
+	fx.svc.Version = "9.9.9"
+	if _, err := fx.svc.Post(ctx, "again"); err != nil {
+		t.Fatal(err)
+	}
+	if s := read(); strings.Contains(s, "# client") || !strings.Contains(s, "hello") || !strings.Contains(s, "again") {
+		t.Fatalf("want both twts and no client line:\n%s", s)
+	}
+
+	const other = "# client = twtxter-web/1.0\n"
+	os.WriteFile(fx.svc.Cfg.Me.FeedFile, []byte(other+read()), 0o644)
+	if _, err := fx.svc.Post(ctx, "third"); err != nil {
+		t.Fatal(err)
+	}
+	if s := read(); !strings.Contains(s, other) {
+		t.Fatalf("another client's line is gone:\n%s", s)
+	}
+}

@@ -62,7 +62,7 @@ Replies follow the twtxt convention, so they thread the same way whichever clien
 ### Feeds and accounts
 
 - **Web, Gemini and Gopher:** `https://`, `gemini://` and `gopher://` feeds alike, avatars and images included. Gemini certificates are trusted on first use ([Gemini certificates](#gemini-certificates)). Neither protocol has conditional requests, so twtxter skips the work when a download hasn't changed.
-- **Your feed stays a plain file:** post, reply, edit, delete, follow (as `# follow` lines in your feed) and edit metadata. A publish hook you choose uploads it after each change ([Publishing](#publishing)). Each save stamps `# client = twtxter/<version>`.
+- **Your feed stays a plain file:** post, reply, edit, delete, follow (as `# follow` lines in your feed) and edit metadata. A publish hook you choose uploads it after each change ([Publishing](#publishing)). Each save stamps `# client = twtxter/<version>`, unless you turn that off: **Client** in the metadata form (`M`).
 - **Or an account on a pod:** a [twtxter-web](https://git.mills.io/fastidious/twtxter-web) pod such as twtxter.com, the same as on the web ([On a pod](#on-a-pod)).
 - **All current twtxt.dev extensions:** Twt Hash v1 and v2 (the v2 epoch is 2026‑07‑01), Twt Subject, Multiline (U+2028), Metadata, the multi-user User-Agent, and Archive Feeds, both reading `# prev` chains and rotating your own feed. The deprecated Hash Tag is rendered only.
 - **Configurable:** TOML config, every key remappable, five built-in themes plus your own, and light and dark detection.
@@ -289,6 +289,7 @@ twtxter writes a commented `config.toml` on the first run (not [on a shared serv
 | `pod.url`, `pod.nick` | — | the [pod](#on-a-pod) account in use, written by connecting and removed by disconnecting; `me` and `publish` wait meanwhile |
 | `publish.hook`, `publish.timeout` | `""`, `"60s"` | see [Publishing](#publishing) |
 | `publish.delay`, `publish.delay_for` | `false`, `"3m"` | see [Delaying new twts](#delaying-new-twts) |
+| `publish.stamp_client` | `true` | write `# client = twtxter/<version>` into your feed with each save. `false` removes that line on the next save. **Client** in the metadata form (`M`) switches it and saves your feed at once |
 | `sync.interval` | `"10m"` | minimum time between fetches of a feed (at least `1m`). The palette's "Sync settings…" changes it, `sync.respect_refresh` and `discovery.peek_interval` without a restart |
 | `sync.respect_refresh` | `true` | honor a feed's longer `# refresh` (up to a day) |
 | `sync.concurrency`, `sync.timeout` | `8`, `"20s"` | parallel fetches and per-request timeout |
