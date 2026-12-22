@@ -191,7 +191,7 @@ delay_for = "3m"
 
 ### Archiving
 
-When your feed grows past `archive.max_twts`, a post writes its oldest twts into `twtxt-YYYY-MM-DD.txt` next to it, and each publish lists that file in `$TWTXTER_CHANGED_FILES` until it's online. Only then does twtxter remove those twts from your feed, point `# prev` at the archive and publish again, so your feed never links to a missing archive. A hook that uploads only the feed file leaves archiving waiting (it says so once a session): upload the folder or the changed files instead.
+When your feed grows past `archive.max_twts`, a post writes its oldest twts into `twtxt-YYYY-MM-DD.txt` next to it, and each publish lists that file in `$TWTXTER_CHANGED_FILES` until it's online. Only then does twtxter remove those twts from your feed, point `# prev` at the archive and publish again, so your feed never links to a missing archive. A hook that uploads only the feed file leaves archiving waiting (it says so once a session): upload the folder or the changed files instead. Change whether archiving is enabled and its limits in **Publishing settings…**; it applies only to a local feed, not while connected to a pod.
 
 ### Safety check
 

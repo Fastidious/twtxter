@@ -831,8 +831,8 @@ func TestPublishingSettings(t *testing.T) {
 		t.Fatalf("form didn't close on save: err=%q", o.fm.err)
 	}
 	cfg, _, err := config.Load(cfgPath)
-	if err != nil || !strings.HasPrefix(cfg.Publish.Hook, `echo "published`) {
-		t.Fatalf("config not updated: %v %q", err, cfg.Publish.Hook)
+	if err != nil || !strings.HasPrefix(cfg.Publish.Hook, `echo "published`) || cfg.Archive != h.app.cfg.Archive {
+		t.Fatalf("config not updated: %v publish=%q archive=%+v", err, cfg.Publish.Hook, cfg.Archive)
 	}
 	b, _ := os.ReadFile(cfgPath)
 	if !strings.Contains(string(b), "# Runs after every change to your feed") {
@@ -840,6 +840,59 @@ func TestPublishingSettings(t *testing.T) {
 	}
 	if res := h.svc.RunHook(context.Background(), core.Change{Action: "post", Files: []string{h.app.cfg.Me.FeedFile}}); res.Output != "published post from twtxt.txt" {
 		t.Errorf("new hook not in effect: %+v", res)
+	}
+}
+
+func TestParseArchiveLimits(t *testing.T) {
+	for _, tt := range []struct {
+		maxTwts  string
+		keep     string
+		wantMax  int
+		wantKeep int
+		wantErr  bool
+	}{
+		{maxTwts: "1000", keep: "100", wantMax: 1000, wantKeep: 100},
+		{maxTwts: "10", keep: "0", wantMax: 10, wantKeep: 0},
+		{maxTwts: "9", keep: "0", wantErr: true},
+		{maxTwts: "ten", keep: "0", wantErr: true},
+		{maxTwts: "100", keep: "-1", wantErr: true},
+		{maxTwts: "100", keep: "100", wantErr: true},
+	} {
+		gotMax, gotKeep, msg := parseArchiveLimits(tt.maxTwts, tt.keep)
+		if (msg != "") != tt.wantErr || (!tt.wantErr && (gotMax != tt.wantMax || gotKeep != tt.wantKeep)) {
+			t.Errorf("parseArchiveLimits(%q, %q) = %d, %d, %q", tt.maxTwts, tt.keep, gotMax, gotKeep, msg)
+		}
+	}
+}
+
+func TestPublishingSettingsArchive(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := config.WriteNew(cfgPath, h.app.cfg.Me, ""); err != nil {
+		t.Fatal(err)
+	}
+	h.app.cfg.Path = cfgPath
+	h.app.openPublishSettings()
+	o := h.app.overlays[len(h.app.overlays)-1].(*publishOverlay)
+	fields := map[string]*field{}
+	for _, f := range o.fm.fields {
+		fields[f.label] = f
+	}
+	fields["Archive after"].input.SetValue("250")
+	fields["Keep in feed"].input.SetValue("40")
+	if fields["Archive old twts"].value() != archiveOn {
+		t.Fatalf("archive toggle starts at %q", fields["Archive old twts"].value())
+	}
+	fields["Archive old twts"].sel = 0
+	h.app.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if len(h.app.overlays) != 0 {
+		t.Fatalf("form didn't save: %q", o.fm.err)
+	}
+	want := config.Archive{Enabled: false, MaxTwts: 250, Keep: 40}
+	cfg, warnings, err := config.Load(cfgPath)
+	if err != nil || len(warnings) > 0 || cfg.Archive != want || h.app.cfg.Archive != want || h.svc.Cfg.Archive != want {
+		t.Fatalf("saved archive=%+v app=%+v service=%+v warnings=%v err=%v", cfg.Archive, h.app.cfg.Archive, h.svc.Cfg.Archive, warnings, err)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +49,13 @@ func (a *App) openPublishSettings() tea.Cmd {
 		"←→ switch. On: new twts and replies are saved right away but published only after the delay below, so you can still edit or delete them before anyone sees them. Anything else you change meanwhile waits with them. Quitting publishes at once.",
 		[]string{delayOff, delayOn}, delay)
 	fm.addInput("Delay for", "How long to wait before publishing, from 10s to 1h, e.g. 3m. Each new twt or reply, and each edit of one that's waiting, starts the wait again.", "3m", config.FormatDuration(a.cfg.Publish.DelayFor.Duration))
+	archive := archiveOff
+	if a.cfg.Archive.Enabled {
+		archive = archiveOn
+	}
+	fm.addChoice("Archive old twts", "Only for a local feed; upload archive files alongside it. On: when the feed grows past the limit below, move its oldest twts into archive files.", []string{archiveOff, archiveOn}, archive)
+	fm.addInput("Archive after", "Start an archive when the feed has more than this many twts (at least 10).", "1000", strconv.Itoa(a.cfg.Archive.MaxTwts))
+	fm.addInput("Keep in feed", "Leave this many newest twts in the feed after archiving (less than the limit above).", "100", strconv.Itoa(a.cfg.Archive.Keep))
 	fm.footer = "⇥ move · ctrl+t test now · ctrl+s save · esc cancel"
 	o := &publishOverlay{fm: fm}
 	fm.extraRows = publishOutputRows
@@ -58,6 +66,10 @@ func (a *App) openPublishSettings() tea.Cmd {
 			return nil, msg
 		}
 		delayFor, msg := parseDelay(v[3])
+		if msg != "" {
+			return nil, msg
+		}
+		maxTwts, keep, msg := parseArchiveLimits(v[5], v[6])
 		if msg != "" {
 			return nil, msg
 		}
@@ -75,7 +87,12 @@ func (a *App) openPublishSettings() tea.Cmd {
 		if err := config.SetPublish(a.cfg.Path, p); err != nil {
 			return nil, err.Error()
 		}
+		archive := config.Archive{Enabled: v[4] == archiveOn, MaxTwts: maxTwts, Keep: keep}
+		if err := config.SetArchive(a.cfg.Path, archive); err != nil {
+			return nil, err.Error()
+		}
 		a.cfg.Publish = p
+		a.cfg.Archive = archive
 		a.hookWarned = false
 		if v[0] == "" {
 			return a.toast(toastInfo, "Saved: changes will only be kept locally"), ""
@@ -91,7 +108,22 @@ func (a *App) openPublishSettings() tea.Cmd {
 const (
 	delayOff = "Off"
 	delayOn  = "On"
+
+	archiveOff = "Off"
+	archiveOn  = "On"
 )
+
+func parseArchiveLimits(maxTwts, keep string) (int, int, string) {
+	max, err := strconv.Atoi(strings.TrimSpace(maxTwts))
+	if err != nil || max < 10 {
+		return 0, 0, "Archive after must be a whole number of at least 10"
+	}
+	retain, err := strconv.Atoi(strings.TrimSpace(keep))
+	if err != nil || retain < 0 || retain >= max {
+		return 0, 0, "Keep in feed must be a whole number from 0 to less than Archive after"
+	}
+	return max, retain, ""
+}
 
 func parseDelay(s string) (time.Duration, string) {
 	s = strings.TrimSpace(s)

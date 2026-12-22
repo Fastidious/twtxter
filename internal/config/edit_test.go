@@ -54,6 +54,35 @@ func TestSetPublish(t *testing.T) {
 	}
 }
 
+func TestSetArchive(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	content := Render(Me{Nick: "me", URL: "https://me.example/twtxt.txt", FeedFile: "/tmp/twtxt.txt"}, "")
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := Archive{Enabled: false, MaxTwts: 500, Keep: 25}
+	if err := SetArchive(p, want); err != nil {
+		t.Fatal(err)
+	}
+	cfg, warnings, err := Load(p)
+	if err != nil || len(warnings) > 0 {
+		t.Fatal(err, warnings)
+	}
+	if cfg.Archive != want {
+		t.Errorf("got %+v, want %+v", cfg.Archive, want)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "enabled = false") || !strings.Contains(string(b), "max_twts = 500") || !strings.Contains(string(b), "keep = 25") {
+		t.Errorf("archive settings not updated:\n%s", b)
+	}
+	if !strings.Contains(string(b), "# rotate old twts into archive feeds") {
+		t.Errorf("archive comment was lost:\n%s", b)
+	}
+}
+
 func TestSetSync(t *testing.T) {
 	cases := map[string]string{
 		"rendered template": Render(Me{Nick: "me", URL: "https://me.example/twtxt.txt", FeedFile: "/tmp/twtxt.txt"}, ""),

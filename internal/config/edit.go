@@ -30,6 +30,15 @@ func SetPublish(path string, p Publish) error {
 	})
 }
 
+// SetArchive updates the [archive] settings in the config file at path.
+func SetArchive(path string, a Archive) error {
+	return edit(path, func(lines []string) []string {
+		lines = setKey(lines, "archive", "enabled", strconv.FormatBool(a.Enabled))
+		lines = setKey(lines, "archive", "max_twts", strconv.Itoa(a.MaxTwts))
+		return setKey(lines, "archive", "keep", strconv.Itoa(a.Keep))
+	}, func(c *Config) bool { return c.Archive == a })
+}
+
 // SetSync updates how often feeds are fetched, in place: [sync] interval
 // and respect_refresh, and [discovery] peek_interval.
 func SetSync(path string, interval time.Duration, respectRefresh bool, peekInterval time.Duration) error {
