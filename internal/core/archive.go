@@ -35,10 +35,16 @@ func (s *Service) pendingKey() string {
 }
 
 // PendingArchive returns the archive waiting to be published: its file
-// name (relative to your feed) and path, or "" when there's none.
+// name (relative to your feed) and path, or "" when there's none. Turning
+// archiving off drops it: the feed stays whole and the file is left where
+// it is.
 func (s *Service) PendingArchive() (name, path string) {
 	name = s.Store.Get(s.pendingKey())
 	if name == "" {
+		return "", ""
+	}
+	if !s.Cfg.Archive.Enabled {
+		_ = s.Store.Set(s.pendingKey(), "")
 		return "", ""
 	}
 	path = filepath.Join(filepath.Dir(s.Cfg.Me.FeedFile), filepath.FromSlash(name))
@@ -99,6 +105,9 @@ func (s *Service) FinishArchive(ctx context.Context) (Change, error) {
 	fctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	p := FetchPublished(fctx, s.Fetcher, url, s.AnonymousUA())
 	cancel()
+	if now, _ := s.PendingArchive(); now != name {
+		return Change{}, nil // archiving was turned off meanwhile
+	}
 	if p.State != Found {
 		return Change{}, &ArchiveWaiting{Name: name, URL: url, Err: p.Err}
 	}

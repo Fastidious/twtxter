@@ -53,7 +53,7 @@ func (a *App) openPublishSettings() tea.Cmd {
 	if a.cfg.Archive.Enabled {
 		archive = archiveOn
 	}
-	fm.addChoice("Archive old twts", "Only for a local feed; upload archive files alongside it. On: when the feed grows past the limit below, move its oldest twts into archive files.", []string{archiveOff, archiveOn}, archive)
+	fm.addChoice("Archive old twts", "Only for a local feed; upload archive files alongside it. On: when the feed grows past the limit below, move its oldest twts into archive files. Off: the feed stays whole, and an archive still waiting to be online is dropped.", []string{archiveOff, archiveOn}, archive)
 	fm.addInput("Archive after", "Start an archive when the feed has more than this many twts (at least 10).", "1000", strconv.Itoa(a.cfg.Archive.MaxTwts))
 	fm.addInput("Keep in feed", "Leave this many newest twts in the feed after archiving (less than the limit above).", "100", strconv.Itoa(a.cfg.Archive.Keep))
 	fm.footer = "⇥ move · ctrl+t test now · ctrl+s save · esc cancel"
@@ -93,7 +93,8 @@ func (a *App) openPublishSettings() tea.Cmd {
 		}
 		a.cfg.Publish = p
 		a.cfg.Archive = archive
-		a.hookWarned = false
+		a.svc.PendingArchive() // drops the one waiting if archiving is now off
+		a.hookWarned, a.archiveWarned = false, false
 		if v[0] == "" {
 			return a.toast(toastInfo, "Saved: changes will only be kept locally"), ""
 		}
@@ -104,7 +105,7 @@ func (a *App) openPublishSettings() tea.Cmd {
 	return nil
 }
 
-// The choices of "Delay new twts and replies".
+// The choices of "Delay new twts and replies" and "Archive old twts".
 const (
 	delayOff = "Off"
 	delayOn  = "On"
@@ -113,16 +114,23 @@ const (
 	archiveOn  = "On"
 )
 
+// parseArchiveLimits reads the archive limits; an empty one is the default
+// (for keep, one that fits a small limit, as when the config is loaded).
 func parseArchiveLimits(maxTwts, keep string) (int, int, string) {
-	max, err := strconv.Atoi(strings.TrimSpace(maxTwts))
-	if err != nil || max < 10 {
-		return 0, 0, "Archive after must be a whole number of at least 10"
+	d := config.Default().Archive
+	limit, retain := d.MaxTwts, d.Keep
+	var err error
+	if s := strings.TrimSpace(maxTwts); s != "" {
+		if limit, err = strconv.Atoi(s); err != nil || limit < 10 {
+			return 0, 0, "Archive after must be a whole number of at least 10"
+		}
 	}
-	retain, err := strconv.Atoi(strings.TrimSpace(keep))
-	if err != nil || retain < 0 || retain >= max {
+	if s := strings.TrimSpace(keep); s == "" {
+		retain = min(retain, limit/2)
+	} else if retain, err = strconv.Atoi(s); err != nil || retain < 0 || retain >= limit {
 		return 0, 0, "Keep in feed must be a whole number from 0 to less than Archive after"
 	}
-	return max, retain, ""
+	return limit, retain, ""
 }
 
 func parseDelay(s string) (time.Duration, string) {

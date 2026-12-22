@@ -853,6 +853,9 @@ func TestParseArchiveLimits(t *testing.T) {
 	}{
 		{maxTwts: "1000", keep: "100", wantMax: 1000, wantKeep: 100},
 		{maxTwts: "10", keep: "0", wantMax: 10, wantKeep: 0},
+		{maxTwts: "", keep: "", wantMax: 1000, wantKeep: 100},
+		{maxTwts: "50", keep: " ", wantMax: 50, wantKeep: 25},
+		{maxTwts: "", keep: "1000", wantErr: true},
 		{maxTwts: "9", keep: "0", wantErr: true},
 		{maxTwts: "ten", keep: "0", wantErr: true},
 		{maxTwts: "100", keep: "-1", wantErr: true},
@@ -885,7 +888,16 @@ func TestPublishingSettingsArchive(t *testing.T) {
 		t.Fatalf("archive toggle starts at %q", fields["Archive old twts"].value())
 	}
 	fields["Archive old twts"].sel = 0
+	// An archive is waiting, and the user was told.
+	pending := "archive_pending:" + h.app.cfg.Me.FeedFile
+	if err := h.svc.Store.Set(pending, "twtxt-2026-12-02.txt"); err != nil {
+		t.Fatal(err)
+	}
+	h.app.archiveWarned = true
 	h.app.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if got := h.svc.Store.Get(pending); got != "" || h.app.archiveWarned {
+		t.Errorf("after turning archiving off: pending %q, warned %v", got, h.app.archiveWarned)
+	}
 	if len(h.app.overlays) != 0 {
 		t.Fatalf("form didn't save: %q", o.fm.err)
 	}

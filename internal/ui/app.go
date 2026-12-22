@@ -1033,7 +1033,7 @@ func (a *App) onFinishArchive(msg finishArchiveMsg) tea.Cmd {
 		if strings.TrimSpace(a.cfg.Publish.Hook) == "" {
 			how = "Upload it next to your feed"
 		}
-		return a.toast(toastWarn, fmt.Sprintf("Archiving old twts waits until %s is online. %s, or turn archiving off ([archive] enabled = false).", waiting.URL, how))
+		return a.toast(toastWarn, fmt.Sprintf("Archiving old twts waits until %s is online. %s, or turn archiving off in Publishing settings… (%s).", waiting.URL, how, a.keys.Keys(ActPalette)))
 	case msg.err != nil:
 		return a.toast(toastErr, "Archiving old twts failed: "+msg.err.Error())
 	case msg.ch.Action == "":

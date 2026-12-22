@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,6 +89,66 @@ func TestArchiveWaitsUntilOnline(t *testing.T) {
 	}
 	if len(all) != 12 || archived != 8 {
 		t.Errorf("store holds %d twts, %d archived; want 12, 8", len(all), archived)
+	}
+}
+
+// Turning archiving off drops the archive waiting to be published, also
+// while FinishArchive is fetching it: the feed stays whole, publishes don't
+// list the file, and turning it on again starts a new archive.
+func TestArchiveOffDropsPending(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		t.Run(fmt.Sprintf("during fetch %v", during), func(t *testing.T) {
+			fx := newFixture(t) // archive.max_twts = 10, keep = 3
+			ctx := context.Background()
+			var body string
+			off := func() { fx.svc.Cfg.Archive.Enabled = false }
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if during {
+					off()
+				}
+				fmt.Fprint(w, body)
+			}))
+			defer srv.Close()
+			fx.svc.Cfg.Me.URL = srv.URL + "/twtxt.txt"
+			for i := range 11 {
+				if _, err := fx.svc.Post(ctx, fmt.Sprintf("twt %d", i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			name, path := fx.svc.PendingArchive()
+			if name == "" {
+				t.Fatal("no pending archive")
+			}
+			body = read(t, path)
+			if !during {
+				off()
+			}
+			if ch, err := fx.svc.FinishArchive(ctx); err != nil || ch.Action != "" {
+				t.Fatalf("finish with archiving off: %+v %v", ch, err)
+			}
+			ff, _ := fx.svc.LoadOwn()
+			if f := ff.Parse(); len(f.Twts) != 11 || f.Meta.Get("prev") != "" {
+				t.Errorf("feed changed: %d twts, prev %q", len(f.Twts), f.Meta.Get("prev"))
+			}
+			res := fx.svc.RunHookWith(ctx, `printf '%s' "$TWTXTER_CHANGED_FILES"`, 5*time.Second, Change{Action: "edit", Files: []string{fx.svc.Cfg.Me.FeedFile}})
+			if res.Err != nil || res.Output != fx.svc.Cfg.Me.FeedFile {
+				t.Errorf("TWTXTER_CHANGED_FILES = %q (%v)", res.Output, res.Err)
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Errorf("archive file removed: %v", err)
+			}
+
+			fx.svc.Cfg.Archive.Enabled = true
+			if n, _ := fx.svc.PendingArchive(); n != "" {
+				t.Errorf("%s is pending again", n)
+			}
+			if _, err := fx.svc.Post(ctx, "twt 11"); err != nil {
+				t.Fatal(err)
+			}
+			if n, _ := fx.svc.PendingArchive(); n == "" || n == name {
+				t.Errorf("new archive = %q, the dropped one was %q", n, name)
+			}
+		})
 	}
 }
 

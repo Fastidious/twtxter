@@ -397,6 +397,9 @@ func TestArchiveWaiting(t *testing.T) {
 	if len(h.app.toasts) != n+1 || !strings.Contains(h.app.toasts[n].text, "twtxt-2026-12-02.txt is online") {
 		t.Fatalf("toasts: %+v", h.app.toasts[n:])
 	}
+	if got := h.app.toasts[n].text; !strings.Contains(got, "Publishing settings… (ctrl+p/:)") {
+		t.Errorf("toast doesn't say where to turn archiving off: %q", got)
+	}
 	running := h.app.hooksRunning
 	if cmd := h.app.onFinishArchive(finishArchiveMsg{ch: core.Change{Action: "archive", Summary: "archived 8 old twts into x.txt"}}); cmd == nil || h.app.hooksRunning != running+1 {
 		t.Errorf("finished archive not published")

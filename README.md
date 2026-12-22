@@ -191,7 +191,7 @@ delay_for = "3m"
 
 ### Archiving
 
-When your feed grows past `archive.max_twts`, a post writes its oldest twts into `twtxt-YYYY-MM-DD.txt` next to it, and each publish lists that file in `$TWTXTER_CHANGED_FILES` until it's online. Only then does twtxter remove those twts from your feed, point `# prev` at the archive and publish again, so your feed never links to a missing archive. A hook that uploads only the feed file leaves archiving waiting (it says so once a session): upload the folder or the changed files instead. Change whether archiving is enabled and its limits in **Publishing settings…**; it applies only to a local feed, not while connected to a pod.
+When your feed grows past `archive.max_twts`, a post writes its oldest twts into `twtxt-YYYY-MM-DD.txt` next to it, and each publish lists that file in `$TWTXTER_CHANGED_FILES` until it's online. Only then does twtxter remove those twts from your feed, point `# prev` at the archive and publish again, so your feed never links to a missing archive. A hook that uploads only the feed file leaves archiving waiting (it says so once a session): upload the folder or the changed files instead. Change whether archiving is enabled and its limits in **Publishing settings…**; turning it off also drops an archive that isn't online yet, leaving your feed whole and the file where it is. Archiving applies only to a local feed, not while connected to a pod.
 
 ### Safety check
 
@@ -232,7 +232,7 @@ Guards against accidents:
 - **Timeouts:** a timed-out hook is stopped with everything it started.
 - **No terminal:** hooks run detached, so `ssh` or `git` fail instead of waiting on a hidden password prompt. Use keys (and `ssh-agent`).
 
-To change the hook in the app, choose **Publishing settings…** in the palette (`ctrl+p`): edit the command, timeout and delay, `ctrl+t` runs the command as typed (for real, with `TWTXTER_ACTION=test`) and shows its output, and `ctrl+s` saves to `config.toml`, keeping your comments, with immediate effect.
+To change the hook in the app, choose **Publishing settings…** in the palette (`ctrl+p`): edit the command, timeout, delay and [archiving](#archiving), `ctrl+t` runs the command as typed (for real, with `TWTXTER_ACTION=test`) and shows its output, and `ctrl+s` saves to `config.toml`, keeping your comments, with immediate effect.
 
 ## Keys
 
