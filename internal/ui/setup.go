@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,7 +52,7 @@ const (
 	stepFollows                   // follow the feeds the twtxt client follows?
 	stepStart                     // a feed of your own, or a pod's?
 	stepConnect                   // connecting to a pod
-	stepOnPod                     // the feed is on a pod: it can't be a local one
+	stepRefused                   // the feed is on a pod, or another account's
 )
 
 // feedSource is where the feed being set up comes from.
@@ -95,6 +96,7 @@ type setupModel struct {
 	// restore, when set, is a complete configuration whose feed file is
 	// missing: the model only brings the file back (or starts a new feed).
 	restore *config.Config
+	giveUp  string // what esc does then
 
 	st    *styles
 	dark  bool
@@ -128,9 +130,11 @@ type setupModel struct {
 	onPod    bool               // the choice there
 	conn     *connector         // stepConnect
 	opts     SetupOptions       // what's known already
-	refused  *core.PodFeedError // stepOnPod: why
+	refused  *core.PodFeedError // stepRefused: the feed is on a pod
+	inUse    error              // stepRefused: another account here has it
 	freeFile string             // a feed file to suggest instead of the one refused
 
+	added  config.Account // the one set up
 	result *config.Config
 	notes  []string
 	err    error
@@ -138,32 +142,27 @@ type setupModel struct {
 
 // SetupOptions is what the setup knows beforehand.
 type SetupOptions struct {
-	Local bool // only a local feed: other accounts are here already
-	// Replaces is the local feed there is, which can't be opened since it's
-	// on a pod: the one set up takes its place.
-	Replaces *config.Me
-	Note     string        // why there's no account to open
-	Check    core.PodCheck // tells feeds that are on a pod
+	Local    bool             // only a local feed: other accounts are here already
+	OnPod    bool             // start at "On a pod"
+	Note     string           // why there's no account to open
+	Accounts []config.Account // those there are: feeds can't share anything
+	Check    core.PodCheck    // tells feeds that are on a pod
 }
 
 // RunSetup shows the first-run wizard and writes the config file, and your
-// feed file when it's imported or new. It returns the name of the account
-// it set up, "" if the user cancelled.
-func RunSetup(paths config.Paths, version string, o SetupOptions) (account string, notes []string, err error) {
+// feed file when it's imported or new. ok is false if the user cancelled.
+func RunSetup(paths config.Paths, version string, o SetupOptions) (added config.Account, notes []string, ok bool, err error) {
 	var other *core.OtherClient
-	if o.Replaces == nil {
-		other = core.FindOtherClient()
+	if !slices.ContainsFunc(o.Accounts, config.Account.Local) {
+		other = core.FindOtherClient() // else it was offered already
 	}
 	m := newSetup(paths, version, nil, other)
 	m.begin(o)
 	if _, err := tea.NewProgram(m).Run(); err != nil {
-		return "", nil, err
+		return added, nil, false, err
 	}
 	m.stopCheck()
-	if m.result == nil || m.err != nil {
-		return "", nil, m.err
-	}
-	return m.account(), m.notes, nil
+	return m.added, m.notes, m.result != nil && m.err == nil, m.err
 }
 
 // begin puts the wizard at its first step.
@@ -171,25 +170,20 @@ func (m *setupModel) begin(o SetupOptions) {
 	m.opts = o
 	if !o.Local {
 		m.step, m.choose = stepStart, true
-		m.onPod = o.Replaces != nil // the feed there is, is on one
+		m.onPod = o.OnPod
 	}
 	m.where = m.buildWhere()
 	m.where.start()
 }
 
-// account is the name of the account set up.
-func (m *setupModel) account() string {
-	if m.conn != nil && m.conn.account != nil {
-		return m.conn.account.Name()
-	}
-	return config.LocalName
-}
-
 // RunRecover brings back the missing feed file of cfg from its public URL,
 // or starts a new feed when nothing is published there. ok is false if the
-// user gave up.
-func RunRecover(cfg *config.Config, version string) (notes []string, ok bool, err error) {
+// user gave up: others says that there's another account to open then.
+func RunRecover(cfg *config.Config, version string, others bool) (notes []string, ok bool, err error) {
 	m := newSetup(config.Paths{ConfigFile: cfg.Path}, version, cfg, nil)
+	if others {
+		m.giveUp = "esc open another account"
+	}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		return nil, false, err
 	}
@@ -198,7 +192,7 @@ func RunRecover(cfg *config.Config, version string) (notes []string, ok bool, er
 }
 
 func newSetup(paths config.Paths, version string, restore *config.Config, other *core.OtherClient) *setupModel {
-	m := &setupModel{paths: paths, version: version, restore: restore, other: other, dark: true}
+	m := &setupModel{paths: paths, version: version, restore: restore, giveUp: "esc quit", other: other, dark: true}
 	if restore != nil {
 		m.url, m.file = restore.Me.URL, restore.Me.FeedFile
 	}
@@ -252,12 +246,10 @@ func (m *setupModel) buildWhere() *form {
 	if m.opts.Local {
 		fm.intro = "A feed of your own, in a file on this computer that you publish yourself. Your other accounts stay as they are."
 	}
-	if r := m.opts.Replaces; r != nil {
-		file := config.ExpandHome(r.FeedFile)
-		fm.intro += "\n\nIt takes the place of " + r.URL + " in " + shortPath(m.paths.ConfigFile) + ", since that feed is on a pod. Its file, " + shortPath(file) + ", stays where it is."
-		if file == defFile {
-			defFile = freeFeedFile(defFile)
-		}
+	// Another feed's file, or one of a feed that's on a pod by now, is no
+	// place to suggest.
+	if config.InUse(m.opts.Accounts, defFile) != nil || m.opts.Check.Connected(core.LocalURLs(config.Me{FeedFile: defFile})...) != nil {
+		defFile = freeFeedFile(defFile)
 	}
 	u := ""
 	if m.other != nil {
@@ -322,7 +314,32 @@ func (m *setupModel) submitWhere(v []string) (tea.Cmd, string) {
 		return nil, shortPath(abs) + " is a folder: name the file in it, e.g. twtxt.txt"
 	}
 	m.url, m.file = u, abs
+	if err := config.InUse(m.opts.Accounts, shortPath(abs), u); err != nil {
+		m.refuse(nil, err)
+		return nil, ""
+	}
 	return m.startCheck(), ""
+}
+
+// refuse says why the feed can't be set up: it's on a pod, or another
+// account here has something of it. When that's about the file, it has
+// another one to suggest.
+func (m *setupModel) refuse(onPod *core.PodFeedError, inUse error) {
+	m.refused, m.inUse, m.step, m.freeFile = onPod, inUse, stepRefused, ""
+	_, err := os.Stat(m.file)
+	if err == nil || config.InUse(m.opts.Accounts, m.file) != nil {
+		m.freeFile = freeFeedFile(m.file)
+	}
+}
+
+// taken says why the feed found can't be set up: it gives itself another
+// one's address.
+func (m *setupModel) taken(feed *twtxt.Feed) error {
+	urls := feed.Meta.URLs()
+	if len(urls) == 0 {
+		return nil
+	}
+	return config.InUse(m.opts.Accounts, "", urls[0])
 }
 
 // startCheck looks for the feed in the background.
@@ -415,11 +432,7 @@ func (m *setupModel) onChecked(msg checkedMsg) tea.Cmd {
 	m.cancel = nil
 	switch {
 	case msg.onPod != nil:
-		m.refused, m.step = msg.onPod, stepOnPod
-		m.freeFile = ""
-		if msg.local != nil {
-			m.freeFile = freeFeedFile(m.file)
-		}
+		m.refuse(msg.onPod, nil)
 		return nil
 	case msg.err != nil:
 		if m.restore != nil {
@@ -436,6 +449,10 @@ func (m *setupModel) onChecked(msg checkedMsg) tea.Cmd {
 			m.result = m.restore
 			return tea.Quit
 		}
+		if err := m.taken(msg.local); err != nil {
+			m.refuse(nil, fmt.Errorf("%s is a copy of another feed: %w", shortPath(m.file), err))
+			return nil
+		}
 		m.found()
 		return nil
 	case msg.pub.State == core.Found:
@@ -443,6 +460,10 @@ func (m *setupModel) onChecked(msg checkedMsg) tea.Cmd {
 		m.archives, m.archErr = msg.archives, msg.archErr
 		if m.restore != nil {
 			m.step = stepRestore
+			return nil
+		}
+		if err := m.taken(msg.pub.Feed); err != nil {
+			m.refuse(nil, fmt.Errorf("%s is a copy of another feed: %w", m.url, err))
 			return nil
 		}
 		m.found()
@@ -585,14 +606,7 @@ func (m *setupModel) submitYou(v []string) (tea.Cmd, string) {
 	if followed > 0 {
 		note += fmt.Sprintf(", and followed the %d %s the twtxt client follows (they go online the next time you publish your feed)", followed, plural(followed, "feed", "feeds"))
 	}
-	me, err := config.Me{Nick: nick, URL: m.url, FeedFile: shortPath(m.file)}, error(nil)
-	if _, serr := os.Stat(m.paths.ConfigFile); serr == nil {
-		// One without a feed, as after disconnecting from a pod: keep the
-		// rest of it.
-		err = config.SetMe(m.paths.ConfigFile, me, hook)
-	} else {
-		err = config.WriteNew(m.paths.ConfigFile, me, hook)
-	}
+	added, err := config.AddLocal(m.paths.ConfigFile, config.Me{Nick: nick, URL: m.url, FeedFile: shortPath(m.file)}, hook)
 	if err != nil {
 		return nil, err.Error()
 	}
@@ -600,7 +614,9 @@ func (m *setupModel) submitYou(v []string) (tea.Cmd, string) {
 	if err != nil {
 		return nil, err.Error()
 	}
+	cfg.Use(added)
 	cfg.Me.FeedFile = m.file
+	m.added = added
 	m.notes = append(m.notes, note)
 	m.result = cfg
 	return tea.Quit, ""
@@ -785,22 +801,26 @@ func (m *setupModel) title() string {
 	return "Welcome to twtxter"
 }
 
-// onPodText says why the feed can't be a local one, and what to do.
-func (m *setupModel) onPodText() (text, keys string) {
+// refusedText says why the feed can't be set up, and what to do.
+func (m *setupModel) refusedText() (text, keys string) {
 	e := m.refused
-	text = e.Error() + "."
-	if !twtxt.SameFeedURL(e.URL, m.url) {
+	if e == nil {
+		text = m.inUse.Error() + "."
+	} else if text = e.Error() + "."; !twtxt.SameFeedURL(e.URL, m.url) {
 		text = shortPath(m.file) + " is the file of a feed on a pod. " + text
 	}
-	text += "\n\nFor a feed of its own here, use another URL"
-	if m.freeFile != "" {
-		text += " and another file, such as " + shortPath(m.freeFile)
+	switch taken := config.InUse(m.opts.Accounts, "", m.url) != nil || e != nil; {
+	case m.freeFile == "":
+		text += "\n\nFor another feed here, use another URL."
+	case taken:
+		text += "\n\nFor another feed here, use another URL and another file, such as " + shortPath(m.freeFile) + "."
+	default:
+		text += "\n\nFor another feed here, use another file, such as " + shortPath(m.freeFile) + "."
 	}
-	text += "."
-	if e.Account != "" {
-		return text, "esc change them"
+	if e == nil || e.Account != "" {
+		return text, "esc change it"
 	}
-	return text, "enter connect to " + e.Host + " · esc change them"
+	return text, "enter connect to " + e.Host + " · esc change it"
 }
 
 // problemText explains why no feed was found, and what a new one means.
@@ -815,7 +835,7 @@ func (m *setupModel) problemText() (text, keys string) {
 	}
 	back := "esc change the URL"
 	if m.restore != nil {
-		back = "esc quit"
+		back = m.giveUp
 	}
 	if m.pub.State == core.Missing {
 		text = fmt.Sprintf("Nothing is published at %s yet (%s).\n\nStart a new feed? twtxter creates it in %s, and your publish command puts it at that URL.", m.url, why, file)
@@ -898,7 +918,7 @@ func (m *setupModel) key(k tea.KeyPressMsg) tea.Cmd {
 	switch m.step {
 	case stepWhere:
 		done, cmd := m.where.update(k)
-		if done && cmd == nil {
+		if done && cmd == nil && m.step == stepWhere { // not refused (see submitWhere)
 			if m.choose {
 				m.step = stepStart
 				return nil
@@ -925,16 +945,17 @@ func (m *setupModel) key(k tea.KeyPressMsg) tea.Cmd {
 		case "esc":
 			return tea.Quit
 		}
-	case stepOnPod:
+	case stepRefused:
 		switch k.String() {
 		case "enter":
-			if m.refused.Account == "" {
+			if m.refused != nil && m.refused.Account == "" {
 				m.conn = newConnector(m.st, m.paths, m.version, setupWidth, m.refused.Host, "")
 				m.step = stepConnect
 			}
 		case "esc":
 			if m.freeFile != "" {
 				m.where.fields[1].input.SetValue(shortPath(m.freeFile))
+				m.where.fields[1].input.CursorEnd()
 			}
 			return m.back()
 		}
@@ -1006,7 +1027,8 @@ func (m *setupModel) connect(msg tea.Msg) tea.Cmd {
 		m.err = err
 		return tea.Quit
 	}
-	cfg.Use(config.Account{Pod: *m.conn.account})
+	m.added = config.Account{Pod: *m.conn.account}
+	cfg.Use(m.added)
 	m.result = cfg
 	m.notes = append(m.notes, "Connected to "+hostOf(m.conn.account.URL)+" as "+m.conn.account.Nick)
 	if cmd != nil {
@@ -1062,7 +1084,7 @@ func (m *setupModel) render() string {
 		body := st.accent.Render(spinFrames[m.frame%len(spinFrames)]) + " " + st.muted.Render("Looking for your feed at "+hostOf(m.url)+"…")
 		keys := "esc back"
 		if m.restore != nil {
-			keys = "esc quit"
+			keys = m.giveUp
 		}
 		return modalWith(st, m.title(), body+"\n", keys, setupWidth)
 	case stepProblem:
@@ -1072,8 +1094,8 @@ func (m *setupModel) render() string {
 			keys = key + " · " + keys
 		}
 		return modalWith(st, m.title(), para(text), keys, setupWidth)
-	case stepOnPod:
-		text, keys := m.onPodText()
+	case stepRefused:
+		text, keys := m.refusedText()
 		return modalWith(st, m.title(), para(text), keys, setupWidth)
 	case stepFollows:
 		return modalWith(st, m.title(), para(m.followsText()), "enter follow them · n not now · esc back", setupWidth)
@@ -1082,7 +1104,7 @@ func (m *setupModel) render() string {
 		if note := m.archiveNote(); note != "" {
 			text += "\n\n" + note
 		}
-		return modalWith(st, m.title(), para(text), "enter restore it · esc quit", setupWidth)
+		return modalWith(st, m.title(), para(text), "enter restore it · "+m.giveUp, setupWidth)
 	}
 	return m.where.view(m.h)
 }

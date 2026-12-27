@@ -166,6 +166,8 @@ type Config struct {
 	// untouched by the user's file.
 	System   *System `toml:"-"`
 	SystemMe bool    `toml:"-"`
+	// Account is the one it's for: see Use.
+	Account Account `toml:"-"`
 }
 
 // Default returns the built-in defaults.
@@ -401,22 +403,9 @@ func (c *Config) validate() []string {
 	if c.Sync.MaxFeedBytes <= 0 {
 		c.Sync.MaxFeedBytes = d.Sync.MaxFeedBytes
 	}
-	if c.Publish.Timeout.Duration <= 0 {
-		c.Publish.Timeout = d.Publish.Timeout
-	}
-	if v := c.Publish.DelayFor.Duration; v < MinDelay || v > MaxDelay {
-		bad("publish.delay_for", c.Publish.DelayFor.String(), FormatDuration(d.Publish.DelayFor.Duration)+" (it must be between 10s and 1h)")
-		c.Publish.DelayFor = d.Publish.DelayFor
-	}
+	w = append(w, c.validateFeed()...)
 	if c.Discovery.PeekInterval.Duration < MinPeekInterval {
 		c.Discovery.PeekInterval = dur(MinPeekInterval)
-	}
-	if c.Archive.MaxTwts < 10 {
-		bad("archive.max_twts", fmt.Sprint(c.Archive.MaxTwts), d.Archive.MaxTwts)
-		c.Archive.MaxTwts = d.Archive.MaxTwts
-	}
-	if c.Archive.Keep < 0 || c.Archive.Keep >= c.Archive.MaxTwts {
-		c.Archive.Keep = min(d.Archive.Keep, c.Archive.MaxTwts/2)
 	}
 	kept := c.Filters[:0]
 	for _, f := range c.Filters {
@@ -441,6 +430,31 @@ func (c *Config) validate() []string {
 	c.Filters = kept
 	if c.Keys == nil {
 		c.Keys = map[string][]string{}
+	}
+	return w
+}
+
+// validateFeed is validate for a local feed's settings, those that can be
+// in an account's file: [me], [publish] and [archive].
+func (c *Config) validateFeed() []string {
+	d := Default()
+	var w []string
+	bad := func(key, val string, def any) {
+		w = append(w, fmt.Sprintf("%s: invalid %s %q, using %v", c.Path, key, val, def))
+	}
+	if c.Publish.Timeout.Duration <= 0 {
+		c.Publish.Timeout = d.Publish.Timeout
+	}
+	if v := c.Publish.DelayFor.Duration; v < MinDelay || v > MaxDelay {
+		bad("publish.delay_for", c.Publish.DelayFor.String(), FormatDuration(d.Publish.DelayFor.Duration)+" (it must be between 10s and 1h)")
+		c.Publish.DelayFor = d.Publish.DelayFor
+	}
+	if c.Archive.MaxTwts < 10 {
+		bad("archive.max_twts", fmt.Sprint(c.Archive.MaxTwts), d.Archive.MaxTwts)
+		c.Archive.MaxTwts = d.Archive.MaxTwts
+	}
+	if c.Archive.Keep < 0 || c.Archive.Keep >= c.Archive.MaxTwts {
+		c.Archive.Keep = min(d.Archive.Keep, c.Archive.MaxTwts/2)
 	}
 	c.Me.FeedFile = ExpandHome(c.Me.FeedFile)
 	return w

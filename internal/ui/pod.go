@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
 	"git.mills.io/fastidious/twtxter/internal/pod"
 	"git.mills.io/fastidious/twtxter/internal/store"
@@ -399,35 +398,12 @@ func (a *App) onPodProfile(msg podProfileMsg) {
 // Disconnecting.
 
 func (a *App) disconnectPod() tea.Cmd {
-	host := a.svc.Pod.Host()
-	text := "twtxter stops showing your account " + a.who() + ". Nothing changes on the pod, and the copy on this computer stays, so connecting again is quick."
-	switch next, ok := a.nextAccount(); {
-	case !ok:
-		text += "\n\nYou can then connect to another account, or set up a feed of your own."
-	case next.Local():
-		text += "\n\nIt goes back to your feed in " + shortPath(config.ExpandHome(next.Me.FeedFile)) + "."
-	default:
-		text += "\n\nIt opens " + next.Name() + " instead."
-	}
-	return a.confirm("Disconnect "+a.who()+"?", text, "Disconnect", func() tea.Cmd {
-		svc, path, account := a.svc, a.cfg.Path, a.cfg.Pod
-		home := pod.HomeOf(a.paths.DataDir, a.cfg.Pod.URL, a.cfg.Pod.Nick)
+	return a.confirm("Disconnect "+a.who()+"?", podLeaveText(a.who())+"\n\n"+a.afterwards(), "Disconnect", func() tea.Cmd {
+		svc, path, dataDir, account := a.svc, a.cfg.Path, a.paths.DataDir, a.cfg.Pod
 		a.stop() // the pod ends the stream: that's no news
 		return tea.Batch(a.toast(toastInfo, "Disconnecting…"), func() tea.Msg {
-			// First here: whatever happens next, twtxter is disconnected.
-			if err := config.RemovePod(path, account); err != nil {
-				return disconnectedMsg{err: err}
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			note := "Disconnected from " + host + " as " + account.Nick
-			if err := svc.Disconnect(ctx); err != nil {
-				note += ", but it couldn't be told: remove this app there too, in Settings, Connected apps"
-			}
-			if err := home.Forget(); err != nil {
-				note += " (its key is still on this computer: " + err.Error() + ")"
-			}
-			return disconnectedMsg{note: note}
+			note, err := leavePod(path, dataDir, account, svc.Disconnect)
+			return disconnectedMsg{note: note, err: err}
 		})
 	})
 }

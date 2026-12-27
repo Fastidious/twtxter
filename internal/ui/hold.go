@@ -116,10 +116,13 @@ func (a *App) quit() tea.Cmd {
 
 // leaving is what quitting is for.
 func (a *App) leaving() string {
-	if a.next != nil {
-		return "switching"
+	switch {
+	case a.next == nil:
+		return "quitting"
+	case a.next.Remove != nil:
+		return "removing it"
 	}
-	return "quitting"
+	return "switching"
 }
 
 func (a *App) quitNow() tea.Cmd {

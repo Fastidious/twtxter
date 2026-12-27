@@ -220,6 +220,8 @@ func (a *App) do(act Action) tea.Cmd {
 		return a.openConnect(a.onPod())
 	case ActAddAccount:
 		return a.openConnect(false)
+	case ActAddFeed:
+		return a.addFeed()
 	case ActDisconnect:
 		return a.disconnectPod()
 	case ActPublishCfg:

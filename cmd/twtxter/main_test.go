@@ -76,9 +76,9 @@ func TestChooseAccount(t *testing.T) {
 		list, _ := cfg.Accounts()
 		acc, refused, ok, err := p.choose(cfg, list, sw)
 		if !ok {
-			return "", refused, ok, err
+			return "", strings.Join(refused, "|"), ok, err
 		}
-		return acc.Name(), refused, ok, err
+		return acc.Name(), strings.Join(refused, "|"), ok, err
 	}
 	remember := func(name string) {
 		t.Helper()
@@ -112,6 +112,18 @@ func TestChooseAccount(t *testing.T) {
 		t.Errorf("looked at: %q, %d requests, %v", name, hits.Load(), err)
 	}
 
+	// Another local feed opens instead, if there's one.
+	other, err := config.AddLocal(p.paths.ConfigFile, config.Me{Nick: "bea", URL: srv.URL + "/bea.txt", FeedFile: filepath.Join(dir, "bea", "twtxt.txt")}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, refused, ok, err := choose(ui.Switch{}); name != other.Name() || !strings.Contains(refused, "is on "+host) || !ok || err != nil {
+		t.Errorf("another local feed: %q %q %v %v", name, refused, ok, err)
+	}
+	if err := config.RemoveLocal(p.paths.ConfigFile, other); err != nil {
+		t.Fatal(err)
+	}
+
 	// With pod accounts, one of those opens instead, and it says why.
 	for _, n := range []string{"ada", "eve"} {
 		if err := config.AddPod(p.paths.ConfigFile, config.Pod{URL: "https://pod.example", Nick: n}); err != nil {
@@ -124,6 +136,9 @@ func TestChooseAccount(t *testing.T) {
 	remember("eve@pod.example")
 	if name, _, _, _ := choose(ui.Switch{}); name != "eve@pod.example" {
 		t.Errorf("used last: %q", name)
+	}
+	if name, _, _, _ := choose(ui.Switch{Skip: "eve@pod.example"}); name != "ada@pod.example" {
+		t.Errorf("but not that one: %q", name)
 	}
 	if name, _, _, err := choose(ui.Switch{Account: "ada@pod.example"}); name != "ada@pod.example" || err != nil {
 		t.Errorf("asked for: %q %v", name, err)

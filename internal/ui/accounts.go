@@ -23,13 +23,16 @@ import (
 // Switch is what to open once the interface quits.
 type Switch struct {
 	Account string   // its name; "" for the one used last that's still there
+	Skip    string   // not this one then: it can't be opened now
 	Setup   bool     // set up a local feed instead
 	Checked bool     // the local feed was just found not to be on a pod
-	Fresh   bool     // the local feed is another one than before
+	Fresh   bool     // the local feed was just set up
 	Notes   []string // what to say there
 	// After runs once this account is closed, without waiting for it: it
 	// gives up a token this one may still need to quit.
 	After func()
+	// Remove is the local feed to take out first: the one left.
+	Remove *config.Account
 }
 
 // Switched reports whether the interface quit to open something else, and
@@ -55,17 +58,18 @@ func (a *App) stay() tea.Cmd {
 	if a.next == nil {
 		return nil
 	}
+	still := "Still on " + a.who() + ": switch again once that works"
+	if a.next.Remove != nil {
+		still = a.who() + " wasn't removed: try again once that works"
+	}
 	a.next = nil
-	return a.toast(toastWarn, "Still on "+a.who()+": switch again once that works")
+	return a.toast(toastWarn, still)
 }
 
 // accountList is every account there is now, with the configuration they
 // come from. The one open is always in it.
 func (a *App) accountList() (*config.Config, []config.Account) {
-	here := config.Account{Pod: a.cfg.Pod}
-	if here.Local() {
-		here.Me = a.cfg.Me
-	}
+	here := a.account()
 	if a.cfg.Path == "" {
 		return a.cfg, []config.Account{here}
 	}
@@ -80,22 +84,20 @@ func (a *App) accountList() (*config.Config, []config.Account) {
 	return cfg, list
 }
 
-// isOpen reports whether an account is the one open.
-func (a *App) isOpen(acc config.Account) bool {
-	return acc.Is(config.Account{Pod: a.cfg.Pod}.Name())
+// account is the one open.
+func (a *App) account() config.Account {
+	acc := a.cfg.Account
+	if acc.Pod = a.cfg.Pod; acc.Local() {
+		acc.Me, acc.System = a.cfg.Me, a.cfg.SystemMe
+	}
+	return acc
 }
 
-// accountLabel is how an account is shown: "nick@host", also for a local
-// feed.
-func accountLabel(acc config.Account) string {
-	if acc.Local() {
-		return acc.Me.Nick + "@" + hostOf(acc.Me.URL)
-	}
-	return acc.Name()
-}
+// isOpen reports whether an account is the one open.
+func (a *App) isOpen(acc config.Account) bool { return acc.Is(a.account().Name()) }
 
 // who is the account open, as shown.
-func (a *App) who() string { return accountLabel(config.Account{Pod: a.cfg.Pod, Me: a.cfg.Me}) }
+func (a *App) who() string { return a.account().Label() }
 
 // namesAccount reports whether to say whose account it is: there's more
 // than one, or it's on a pod, where nothing else shows the nick.
@@ -115,13 +117,13 @@ type accountRow struct {
 type accountsOverlay struct {
 	rows     []accountRow
 	cursor   int
-	system   bool // the local feed is the server's own setup
 	check    core.PodCheck
-	checking bool   // looking whether the local feed is on a pod
+	checking bool   // looking whether the local feed at the cursor is on a pod
 	said     string // what a key just met
 }
 
-// localCheckedMsg is whether the local feed is on a pod; err is nil if not.
+// localCheckedMsg is whether the local feed chosen is on a pod; err is nil
+// if not.
 type localCheckedMsg struct {
 	o   *accountsOverlay
 	err *core.PodFeedError
@@ -133,14 +135,14 @@ func (a *App) openAccounts() tea.Cmd {
 }
 
 func (a *App) newAccounts() *accountsOverlay {
-	cfg, list := a.accountList()
-	o := &accountsOverlay{system: cfg.SystemMe, check: core.NewPodCheck(a.paths.DataDir, list, a.svc.Fetcher, a.version)}
+	_, list := a.accountList()
+	o := &accountsOverlay{check: core.NewPodCheck(a.paths.DataDir, list, a.svc.Fetcher, a.version)}
 	for i := range list {
 		acc := list[i]
-		r := accountRow{acc: &acc, label: accountLabel(acc)}
+		r := accountRow{acc: &acc, label: acc.Label()}
 		if acc.Local() {
 			r.detail = "local feed, " + shortPath(config.ExpandHome(acc.Me.FeedFile))
-			if !o.system && !a.isOpen(acc) {
+			if !acc.System && !a.isOpen(acc) {
 				if e := o.check.Connected(core.LocalURLs(acc.Me)...); e != nil {
 					r.why = e.Error()
 				}
@@ -153,31 +155,16 @@ func (a *App) newAccounts() *accountsOverlay {
 		}
 		o.rows = append(o.rows, r)
 	}
-	o.rows = append(o.rows, accountRow{label: "Add a pod account…", run: func() tea.Cmd { return a.openConnect(false) }})
-	o.offerLocal(a)
+	o.rows = append(o.rows,
+		accountRow{label: "Add a pod account…", run: func() tea.Cmd { return a.openConnect(false) }},
+		accountRow{label: "Set up a local feed…", run: a.addFeed})
 	return o
 }
 
-// offerLocal adds setting up a local feed when there's none to open.
-func (o *accountsOverlay) offerLocal(a *App) {
-	for _, r := range o.rows {
-		if r.acc != nil && r.acc.Local() && r.why == "" {
-			return
-		}
-	}
-	o.rows = append(o.rows, accountRow{label: "Set up a local feed…", run: func() tea.Cmd { return a.switchTo(Switch{Setup: true}) }})
-}
+// addFeed sets up another local feed.
+func (a *App) addFeed() tea.Cmd { return a.switchTo(Switch{Setup: true}) }
 
-func (o *accountsOverlay) move(d int) {
-	n := o.cursor
-	for range o.rows {
-		n = (n + d + len(o.rows)) % len(o.rows)
-		if o.rows[n].why == "" {
-			o.cursor = n
-			return
-		}
-	}
-}
+func (o *accountsOverlay) move(d int) { o.cursor = (o.cursor + d + len(o.rows)) % len(o.rows) }
 
 func (o *accountsOverlay) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 	switch m := msg.(type) {
@@ -186,16 +173,11 @@ func (o *accountsOverlay) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 			return false, nil
 		}
 		o.checking = false
+		r := &o.rows[o.cursor]
 		if m.err == nil {
-			return true, a.switchTo(Switch{Account: config.LocalName, Checked: true})
+			return true, a.switchTo(Switch{Account: r.acc.Name(), Checked: true})
 		}
-		for i := range o.rows {
-			if r := &o.rows[i]; r.acc != nil && r.acc.Local() {
-				r.why = m.err.Error()
-			}
-		}
-		o.offerLocal(a)
-		o.move(1)
+		r.why = m.err.Error()
 	case tea.KeyPressMsg:
 		k := m.String()
 		if k == "esc" {
@@ -212,6 +194,16 @@ func (o *accountsOverlay) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 			o.move(1)
 		case "enter":
 			return o.choose(a, o.cursor)
+		case "d", "delete":
+			r := o.rows[o.cursor]
+			switch {
+			case r.acc == nil:
+				return false, nil
+			case r.acc.System:
+				o.said = "This server's setup gives you that feed"
+				return false, nil
+			}
+			return true, a.removeAccount(*r.acc)
 		default:
 			if len(k) == 1 && k[0] >= '1' && k[0] <= '9' {
 				if i := int(k[0] - '1'); i < len(o.rows) && o.rows[i].acc != nil {
@@ -226,10 +218,11 @@ func (o *accountsOverlay) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 // choose opens the account in a row, or does what the row says. A local
 // feed is looked for first: one that's on a pod by now isn't opened.
 func (o *accountsOverlay) choose(a *App, i int) (closed bool, cmd tea.Cmd) {
+	o.cursor = i
 	r := o.rows[i]
 	switch {
 	case r.why != "":
-		o.said = r.label + " can't be opened"
+		o.said = r.label + " can't be opened: d removes it"
 		return false, nil
 	case r.acc == nil:
 		return true, r.run()
@@ -237,10 +230,10 @@ func (o *accountsOverlay) choose(a *App, i int) (closed bool, cmd tea.Cmd) {
 		return true, nil
 	case !r.acc.Local():
 		return true, a.switchTo(Switch{Account: r.acc.Name()})
-	case o.system:
-		return true, a.switchTo(Switch{Account: config.LocalName, Checked: true})
+	case r.acc.System:
+		return true, a.switchTo(Switch{Account: r.acc.Name(), Checked: true})
 	}
-	o.cursor, o.checking = i, true
+	o.checking = true
 	check, urls, ctx := o.check, core.LocalURLs(r.acc.Me), a.ctx
 	return false, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -266,11 +259,11 @@ func (o *accountsOverlay) View(a *App) string {
 			lines = append(lines, "")
 		}
 		marker, label := "  ", st.muted.Render(r.label)
-		switch {
-		case r.why != "":
-			label = st.faint.Render(r.label)
-		case i == o.cursor:
+		if i == o.cursor {
 			marker, label = st.accent.Render("› "), st.bold.Render(r.label)
+		}
+		if r.why != "" {
+			label = st.faint.Render(r.label)
 		}
 		num := "  "
 		if r.acc != nil && i < 9 {
@@ -294,7 +287,7 @@ func (o *accountsOverlay) View(a *App) string {
 		said = st.warn.Render(ansi.Truncate(o.said, inner, "…"))
 	}
 	lines = append(lines, said)
-	return a.modal("Accounts", strings.Join(lines, "\n"), "↑↓ or 1–9 choose · ⏎ open · esc close", w)
+	return a.modal("Accounts", strings.Join(lines, "\n"), "↑↓ or 1–9 choose · ⏎ open · d remove · esc close", w)
 }
 
 func (o *accountsOverlay) position(a *App, w, h int) (int, int) {
@@ -317,13 +310,108 @@ func (a *App) goToAccount(name string) tea.Cmd {
 	return a.openAccounts()
 }
 
-// nextAccount is the one that opens after disconnecting from this one, and
+// Removing an account.
+
+// accountRemovedMsg reports that an account that isn't open was removed.
+type accountRemovedMsg struct {
+	note string
+	err  error
+}
+
+// removeAccount asks, and takes an account out of twtxter.
+func (a *App) removeAccount(acc config.Account) tea.Cmd {
+	open, who := a.isOpen(acc), acc.Label()
+	if !acc.Local() {
+		if open {
+			return a.disconnectPod()
+		}
+		return a.confirm("Disconnect "+who+"?", podLeaveText(who), "Disconnect", func() tea.Cmd {
+			path, dataDir, version := a.cfg.Path, a.paths.DataDir, a.version
+			return tea.Batch(a.toast(toastInfo, "Disconnecting…"), func() tea.Msg {
+				note, err := leavePod(path, dataDir, acc.Pod, func(ctx context.Context) error {
+					token, err := pod.HomeOf(dataDir, acc.Pod.URL, acc.Pod.Nick).Token()
+					if err != nil || token == "" {
+						return err // no token: it's disconnected already
+					}
+					return pod.New(acc.Pod.URL, token, version).Disconnect(ctx)
+				})
+				return accountRemovedMsg{note, err}
+			})
+		})
+	}
+	where := acc.File
+	if where == "" {
+		where = a.cfg.Path
+	}
+	file := shortPath(config.ExpandHome(acc.Me.FeedFile))
+	text := "twtxter forgets this local feed: its settings in " + shortPath(where) + ", the publish command included. The feed file, " + file + ", stays where it is, and so does what's published."
+	if open {
+		if a.svc.Unpublished() {
+			text += "\n\nIt has changes that aren't published yet."
+		}
+		text += "\n\n" + a.afterwards()
+	}
+	return a.confirm("Remove "+who+"?", text, "Remove", func() tea.Cmd {
+		note := "Removed " + who + ". Its feed file is still " + file
+		if open {
+			return a.switchTo(Switch{Remove: &acc, Notes: []string{note}})
+		}
+		return a.onAccountRemoved(accountRemovedMsg{note, config.RemoveLocal(a.cfg.Path, acc)})
+	})
+}
+
+func (a *App) onAccountRemoved(m accountRemovedMsg) tea.Cmd {
+	if m.err != nil {
+		return a.toast(toastErr, "Not removed: "+m.err.Error())
+	}
+	_, list := a.accountList()
+	a.several = len(list) > 1
+	return a.toast(toastOK, m.note)
+}
+
+// afterwards says what opens once this account is gone.
+func (a *App) afterwards() string {
+	switch next, ok := a.nextAccount(); {
+	case !ok:
+		return "You can then connect to another account, or set up a feed of your own."
+	case next.Local():
+		return "It goes back to your feed in " + shortPath(config.ExpandHome(next.Me.FeedFile)) + "."
+	default:
+		return "It opens " + next.Label() + " instead."
+	}
+}
+
+// podLeaveText says what disconnecting means.
+func podLeaveText(who string) string {
+	return "twtxter stops showing your account " + who + ". Nothing changes on the pod, and the copy on this computer stays, so connecting again is quick."
+}
+
+// leavePod takes an account on a pod out of the configuration at path, has
+// disconnect tell the pod, and forgets the token.
+func leavePod(path, dataDir string, account config.Pod, disconnect func(context.Context) error) (note string, err error) {
+	// First here: whatever happens next, twtxter is disconnected.
+	if err := config.RemovePod(path, account); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	note = "Disconnected from " + pod.Host(account.URL) + " as " + account.Nick
+	if err := disconnect(ctx); err != nil {
+		note += ", but it couldn't be told: remove this app there too, in Settings, Connected apps"
+	}
+	if err := pod.HomeOf(dataDir, account.URL, account.Nick).Forget(); err != nil {
+		note += " (its key is still on this computer: " + err.Error() + ")"
+	}
+	return note, nil
+}
+
+// nextAccount is the one that opens after leaving this one for good, and
 // false when none does. One it can tell to be on a pod isn't it.
 func (a *App) nextAccount() (config.Account, bool) {
-	cfg, list := a.accountList()
+	_, list := a.accountList()
 	check := core.NewPodCheck(a.paths.DataDir, list, nil, a.version)
 	rest := slices.DeleteFunc(slices.Clone(list), func(acc config.Account) bool {
-		return a.isOpen(acc) || acc.Local() && !cfg.SystemMe && check.Connected(core.LocalURLs(acc.Me)...) != nil
+		return a.isOpen(acc) || acc.Local() && !acc.System && check.Connected(core.LocalURLs(acc.Me)...) != nil
 	})
 	return config.ChooseAccount(rest, config.Recent(a.paths.DataDir, a.cfg.Path))
 }

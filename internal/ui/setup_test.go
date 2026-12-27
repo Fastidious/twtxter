@@ -109,7 +109,9 @@ func newSetupFixtureWith(t *testing.T, other *core.OtherClient) *setupFixture {
 func (f *setupFixture) where(feedURL string) {
 	f.m.where.fields[0].input.SetValue(feedURL)
 	f.m.where.fields[1].input.SetValue(f.file)
-	press(f.m, "ctrl+s")
+	if press(f.m, "ctrl+s") {
+		f.t.Fatalf("the first form quits the setup: %s", f.screen())
+	}
 }
 
 // screen is the text on screen, without the box around it, as one line.

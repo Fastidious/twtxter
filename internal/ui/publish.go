@@ -16,7 +16,8 @@ import (
 )
 
 // Publishing settings: edit the publish hook from the TUI, test it for real,
-// and save it into config.toml (in place) without restarting.
+// and save it in place, into config.toml or the feed's own file, without
+// restarting.
 
 const publishOutputRows = 5
 
@@ -31,11 +32,11 @@ type publishOverlay struct {
 func (a *App) openPublishSettings() tea.Cmd {
 	fm := &form{st: a.st, title: "Publishing settings", width: min(84, a.width-4)}
 	dir := shortPath(filepath.Dir(a.cfg.Me.FeedFile))
-	fm.intro = "After every change to your feed, twtxter runs this command to upload it (with sh -c, in " + dir + "). Saved to " + shortPath(a.cfg.Path) + "; applies right away."
+	fm.intro = "After every change to your feed, twtxter runs this command to upload it (with sh -c, in " + dir + "). Saved to " + shortPath(a.cfg.FeedPath()) + "; applies right away."
 	if a.svc.ServedInPlace() {
-		fm.intro = "On this server the web server publishes your feed file (" + shortPath(a.cfg.Me.FeedFile) + ") as it is, so you need no command. One you set here runs after every change too (with sh -c, in " + dir + "). Saved to " + shortPath(a.cfg.Path) + "; applies right away."
+		fm.intro = "On this server the web server publishes your feed file (" + shortPath(a.cfg.Me.FeedFile) + ") as it is, so you need no command. One you set here runs after every change too (with sh -c, in " + dir + "). Saved to " + shortPath(a.cfg.FeedPath()) + "; applies right away."
 	} else if core.BroadFeedDir(filepath.Dir(a.cfg.Me.FeedFile)) {
-		fm.intro = "⚠ Your feed is directly in " + dir + ", so upload just the file ($TWTXTER_FEED_FILE): twtxter refuses commands that use $TWTXTER_FEED_DIR, and runs commands in an empty folder. Saved to " + shortPath(a.cfg.Path) + "; applies right away."
+		fm.intro = "⚠ Your feed is directly in " + dir + ", so upload just the file ($TWTXTER_FEED_FILE): twtxter refuses commands that use $TWTXTER_FEED_DIR, and runs commands in an empty folder. Saved to " + shortPath(a.cfg.FeedPath()) + "; applies right away."
 	}
 	fm.addInput("Publish command",
 		"Available: $TWTXTER_FEED_FILE, $TWTXTER_FEED_DIR, $TWTXTER_CHANGED_FILES (one per line), $TWTXTER_ACTION, $TWTXTER_TWT_HASH. Leave empty to only save locally.",
@@ -73,7 +74,7 @@ func (a *App) openPublishSettings() tea.Cmd {
 		if msg != "" {
 			return nil, msg
 		}
-		if a.cfg.Path == "" {
+		if a.cfg.FeedPath() == "" {
 			return nil, "No config file to save to"
 		}
 		p := config.Publish{
@@ -84,11 +85,11 @@ func (a *App) openPublishSettings() tea.Cmd {
 			// Set in the feed's metadata form.
 			StampClient: a.cfg.Publish.StampClient,
 		}
-		if err := config.SetPublish(a.cfg.Path, p); err != nil {
+		if err := config.SetPublish(a.cfg.FeedPath(), p); err != nil {
 			return nil, err.Error()
 		}
 		archive := config.Archive{Enabled: v[4] == archiveOn, MaxTwts: maxTwts, Keep: keep}
-		if err := config.SetArchive(a.cfg.Path, archive); err != nil {
+		if err := config.SetArchive(a.cfg.FeedPath(), archive); err != nil {
 			return nil, err.Error()
 		}
 		a.cfg.Publish = p

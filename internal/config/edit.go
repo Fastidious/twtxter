@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -75,6 +76,26 @@ func SetMe(path string, me Me, hook string) error {
 		return setKey(lines, "publish", "hook", tomlString(hook))
 	}, func(c *Config) bool { return c.Me == me && c.Publish.Hook == hook })
 }
+
+// ClearMe takes the local feed out: its [me], and its publish command, so
+// no other feed ends up with that.
+func ClearMe(path string) error {
+	return edit(path, func(lines []string) []string {
+		lines = removeTable(dropComments(lines, "me"), "me")
+		if !slices.ContainsFunc(lines, hookRe.MatchString) {
+			return lines
+		}
+		// Emptied first, since it can take several lines, then taken out: an
+		// empty one would hide the system file's.
+		lines = setKey(lines, "publish", "hook", tomlString(""))
+		return slices.DeleteFunc(lines, noHookRe.MatchString)
+	}, func(c *Config) bool { return c.Me == Me{} && c.Publish.Hook == "" })
+}
+
+var (
+	hookRe   = regexp.MustCompile(`^\s*hook\s*=`)
+	noHookRe = regexp.MustCompile(`^\s*hook\s*=\s*''`)
+)
 
 // SetPod connects the config to an account on a pod: it adds the [pod]
 // table, or changes it, and leaves the local feed's settings alone. The
@@ -196,6 +217,29 @@ func removeTable(lines []string, table string) []string {
 		out = append(out, l)
 	}
 	return out
+}
+
+// dropComments drops the comment lines in [table] that are above one of its
+// settings. Those after the last one may be about the next table.
+func dropComments(lines []string, table string) []string {
+	header := regexp.MustCompile(`^\s*\[\s*` + regexp.QuoteMeta(table) + `\s*\]\s*(#.*)?$`)
+	var out, held []string
+	in := false
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		switch {
+		case tableRe.MatchString(l):
+			in = header.MatchString(l)
+		case in && strings.HasPrefix(t, "#"):
+			held = append(held, l)
+			continue
+		case in && t != "":
+			held = nil // the setting they're about
+		}
+		out = append(append(out, held...), l)
+		held = nil
+	}
+	return append(out, held...)
 }
 
 // setKey sets key = value inside [table], replacing an existing assignment

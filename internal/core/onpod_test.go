@@ -140,8 +140,18 @@ func TestStartFresh(t *testing.T) {
 	if _, err := e.svc.SyncOwn(ctx); err != nil {
 		t.Fatal(err)
 	}
-	e.svc.HoldChange(Change{Action: "post", Hash: "abc"}, time.Now().Add(time.Hour))
+	e.svc.Cfg.Publish.Delay, e.svc.Cfg.Publish.DelayFor = true, config.Duration{Duration: time.Minute}
+	if _, ok := e.svc.HoldChange(Change{Action: "post", Hash: "abc"}, time.Now()); !ok {
+		t.Fatal("nothing waits")
+	}
 	e.svc.setUnpublished(true)
+	// Set up again, it's the same feed: nothing is lost.
+	if err := e.svc.StartFresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.svc.Holding(); !ok || !e.svc.Unpublished() {
+		t.Error("it forgot its own")
+	}
 	e.svc.Cfg.Me.URL = "https://new.example/twtxt.txt"
 	if err := e.svc.StartFresh(ctx); err != nil {
 		t.Fatal(err)

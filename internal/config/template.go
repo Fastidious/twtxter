@@ -88,8 +88,28 @@ keep = 100
 # quit = ["q", "ctrl+c"]
 `
 
+// feedTemplate is the file of a local feed that isn't config.toml's.
+const feedTemplate = `# A local feed for twtxter, next to the accounts in config.toml. It takes
+# nothing from [publish] and [archive] there; the other settings are shared.
+
+[me]
+nick = {{nick}}
+# The public URL of your feed. It is the "# url" used for twt hashes.
+url = {{url}}
+# Your local twtxt.txt, in a folder no other feed uses.
+feed_file = {{feed_file}}
+
+[publish]
+# Runs after every change to this feed: see config.toml.
+hook = {{hook}}
+`
+
+func renderFeed(me Me, hook string) string { return fill(feedTemplate, me, hook) }
+
 // Render fills the template.
-func Render(me Me, hook string) string {
+func Render(me Me, hook string) string { return fill(Template, me, hook) }
+
+func fill(template string, me Me, hook string) string {
 	q := func(s string) string { return strconv.Quote(s) }
 	r := strings.NewReplacer(
 		"{{nick}}", q(me.Nick),
@@ -97,7 +117,7 @@ func Render(me Me, hook string) string {
 		"{{feed_file}}", q(me.FeedFile),
 		"{{hook}}", q(hook),
 	)
-	return r.Replace(Template)
+	return r.Replace(template)
 }
 
 // WriteNew writes a fresh config file, creating its directory. With a

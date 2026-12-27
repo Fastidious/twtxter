@@ -421,6 +421,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case disconnectedMsg:
 		cmds = append(cmds, a.onDisconnected(msg))
 
+	case accountRemovedMsg:
+		cmds = append(cmds, a.onAccountRemoved(msg))
+
 	case spinMsg:
 		a.spinning = false
 		a.spinFrame++

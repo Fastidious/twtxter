@@ -206,7 +206,7 @@ func (a *App) paletteEntries() []paletteEntry {
 		if a.isOpen(acc) {
 			continue
 		}
-		es = append(es, paletteEntry{section: accounts, label: "Switch to " + accountLabel(acc), run: func() tea.Cmd { return a.goToAccount(acc.Name()) }})
+		es = append(es, paletteEntry{section: accounts, label: "Switch to " + acc.Label(), run: func() tea.Cmd { return a.goToAccount(acc.Name()) }})
 	}
 	if a.onPod() {
 		add(accounts, ActConnect, "Connect again…")
@@ -214,7 +214,11 @@ func (a *App) paletteEntries() []paletteEntry {
 		add(accounts, ActDisconnect, "Disconnect "+a.who()+"…")
 	} else {
 		add(accounts, ActConnect, "Connect to a pod…")
+		if acc := a.account(); a.several && !acc.System {
+			es = append(es, paletteEntry{section: accounts, label: "Remove " + a.who() + "…", run: func() tea.Cmd { return a.removeAccount(acc) }})
+		}
 	}
+	add(accounts, ActAddFeed, "Set up a local feed…")
 
 	const look = "Appearance"
 	for _, name := range theme.Names(a.paths.ThemesDir) {

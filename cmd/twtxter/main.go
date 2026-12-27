@@ -180,38 +180,48 @@ func (p *program) probe(protocol string) media.Caps {
 // that's an error when it was asked for, else another account is picked,
 // and refused says why. ok is false when there's none to open.
 //
-// Whether the local feed is on a pod is looked up where it's published when
+// Whether a local feed is on a pod is looked up where it's published when
 // it wasn't the account used last. Otherwise only the accounts connected
 // here are asked, so an ordinary start waits for nothing.
-func (p *program) choose(cfg *config.Config, list []config.Account, sw ui.Switch) (acc config.Account, refused string, ok bool, err error) {
+func (p *program) choose(cfg *config.Config, list []config.Account, sw ui.Switch) (acc config.Account, refused []string, ok bool, err error) {
 	recent := config.Recent(p.paths.DataDir, p.paths.ConfigFile)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	check := p.podCheck(cfg, list)
+	onPod := func(acc config.Account) *core.PodFeedError {
+		switch urls := core.LocalURLs(acc.Me); {
+		case !acc.Local() || acc.System || sw.Checked:
+			return nil
+		case len(recent) > 0 && acc.Is(recent[0]):
+			return check.Connected(urls...)
+		default:
+			return check.Find(ctx, urls...)
+		}
+	}
 	if sw.Account != "" {
 		if acc, err = config.FindAccount(list, sw.Account); err != nil {
-			return acc, "", false, err
+			return acc, nil, false, err
 		}
-	} else if acc, ok = config.ChooseAccount(list, recent); !ok {
-		return acc, "", false, nil
+		if e := onPod(acc); e != nil {
+			return acc, nil, false, e
+		}
+		return acc, nil, true, nil
 	}
-	if !acc.Local() || sw.Checked || cfg.SystemMe {
-		return acc, "", true, nil
+	rest := slices.Clone(list)
+	if sw.Skip != "" {
+		rest = slices.DeleteFunc(rest, func(a config.Account) bool { return a.Is(sw.Skip) })
 	}
-	check := p.podCheck(cfg, list)
-	urls := core.LocalURLs(acc.Me)
-	onPod := check.Connected(urls...)
-	if onPod == nil && (len(recent) == 0 || recent[0] != config.LocalName) {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		onPod = check.Find(ctx, urls...)
+	for {
+		if acc, ok = config.ChooseAccount(rest, recent); !ok {
+			return acc, refused, false, nil
+		}
+		e := onPod(acc)
+		if e == nil {
+			return acc, refused, true, nil
+		}
+		refused = append(refused, e.Error())
+		rest = slices.DeleteFunc(rest, func(a config.Account) bool { return a.Is(acc.Name()) })
 	}
-	switch {
-	case onPod == nil:
-		return acc, "", true, nil
-	case sw.Account != "":
-		return acc, "", false, onPod
-	}
-	rest := slices.DeleteFunc(slices.Clone(list), config.Account.Local)
-	acc, ok = config.ChooseAccount(rest, recent)
-	return acc, onPod.Error(), ok, nil
 }
 
 func (p *program) podCheck(cfg *config.Config, list []config.Account) core.PodCheck {
@@ -221,31 +231,31 @@ func (p *program) podCheck(cfg *config.Config, list []config.Account) core.PodCh
 // setUp shows the setup, and says what to open then. Only a local feed is
 // set up when there are other accounts, and leaving that goes back to the
 // one used last.
-func (p *program) setUp(cfg *config.Config, list []config.Account, local bool, why string) (next ui.Switch, again bool, err error) {
-	o := ui.SetupOptions{Local: local, Note: why, Check: p.podCheck(cfg, list)}
-	if cfg.HasLocal() && !cfg.SystemMe {
-		me := cfg.Me
-		o.Replaces = &me
-	}
-	name, notes, err := ui.RunSetup(p.paths, version, o)
+func (p *program) setUp(cfg *config.Config, list []config.Account, local bool, why []string) (next ui.Switch, again bool, err error) {
+	added, notes, ok, err := ui.RunSetup(p.paths, version, ui.SetupOptions{
+		Local: local, OnPod: len(why) > 0, Note: strings.Join(why, ".\n\n"), Accounts: list, Check: p.podCheck(cfg, list),
+	})
 	switch {
 	case err != nil:
 		return next, false, err
-	case name == "" && local:
+	case !ok && local:
 		return next, true, nil
-	case name == "":
+	case !ok:
 		fmt.Println("Setup cancelled. Run twtxter again when you're ready.")
 		return next, false, nil
 	}
-	fresh := name == config.LocalName && o.Replaces != nil
-	return ui.Switch{Account: name, Checked: true, Fresh: fresh, Notes: notes}, true, nil
+	return ui.Switch{Account: added.Name(), Checked: true, Fresh: added.Local(), Notes: notes}, true, nil
 }
 
 // openAccount opens the account the configuration is for (see config.Use),
 // the local feed or one on a pod, each with a database of its own.
 func openAccount(cfg *config.Config, paths config.Paths) (*core.Service, *store.Store, error) {
 	if !cfg.OnPod() {
-		st, err := store.Open(filepath.Join(paths.DataDir, "twtxter.db"))
+		db := cfg.Account.LocalDB(paths.DataDir)
+		if err := os.MkdirAll(filepath.Dir(db), 0o755); err != nil {
+			return nil, nil, err
+		}
+		st, err := store.Open(db)
 		if err != nil {
 			return nil, nil, fmt.Errorf("opening database: %w", err)
 		}
@@ -275,6 +285,12 @@ func openAccount(cfg *config.Config, paths config.Paths) (*core.Service, *store.
 // none. again reports that it quit to open something else, and next what.
 func (p *program) open(sw ui.Switch) (next ui.Switch, again bool, err error) {
 	paths, notes := p.paths, sw.Notes
+	var removeErr error
+	if sw.Remove != nil {
+		if removeErr = config.RemoveLocal(paths.ConfigFile, *sw.Remove); removeErr != nil {
+			notes = nil
+		}
+	}
 	cfg, warnings, err := config.Load(paths.ConfigFile)
 	missing := errors.Is(err, config.ErrNotExist)
 	if err != nil && !missing {
@@ -282,6 +298,9 @@ func (p *program) open(sw ui.Switch) (next ui.Switch, again bool, err error) {
 	}
 	list, more := cfg.Accounts()
 	warnings = append(warnings, more...)
+	if removeErr != nil {
+		warnings = append(warnings, sw.Remove.Label()+" wasn't removed: "+removeErr.Error())
+	}
 	if missing && len(list) > 0 {
 		// The accounts' files are there without a config.toml: give the
 		// settings a place.
@@ -290,7 +309,7 @@ func (p *program) open(sw ui.Switch) (next ui.Switch, again bool, err error) {
 		}
 	}
 	if sw.Setup {
-		return p.setUp(cfg, list, true, "")
+		return p.setUp(cfg, list, true, nil)
 	}
 	acc, refused, ok, err := p.choose(cfg, list, sw)
 	if err != nil {
@@ -299,9 +318,7 @@ func (p *program) open(sw ui.Switch) (next ui.Switch, again bool, err error) {
 	if !ok {
 		return p.setUp(cfg, list, false, refused)
 	}
-	if refused != "" {
-		warnings = append(warnings, refused)
-	}
+	warnings = append(warnings, refused...)
 	cfg.Use(acc)
 	// On a server whose system file gives you a feed, the web server
 	// publishes the file itself: a missing one is a feed not started yet.
@@ -317,9 +334,12 @@ func (p *program) open(sw ui.Switch) (next ui.Switch, again bool, err error) {
 	// A feed file that went missing is fetched back from where it's
 	// published, never replaced by an empty one.
 	if !cfg.OnPod() && errors.Is(statErr, os.ErrNotExist) {
-		restored, ok, err := ui.RunRecover(cfg, version)
+		restored, ok, err := ui.RunRecover(cfg, version, len(list) > 1)
 		if err != nil {
 			return next, false, err
+		}
+		if !ok && len(list) > 1 {
+			return ui.Switch{Skip: acc.Name(), Notes: []string{acc.Label() + " isn't open: its feed file is missing"}}, true, nil
 		}
 		if !ok {
 			fmt.Println("twtxter needs your feed file to start. Run twtxter again when you're ready.")

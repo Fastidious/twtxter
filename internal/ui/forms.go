@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textarea"
@@ -420,7 +421,11 @@ func (a *App) openMetaEditor() tea.Cmd {
 		// hashes) and me.url in the config (used to identify you). Keep
 		// them in step.
 		if feedURL != a.cfg.Me.URL && a.cfg.Path != "" {
-			if err := config.SetMeURL(a.cfg.Path, feedURL); err != nil {
+			_, list := a.accountList()
+			if err := config.InUse(slices.DeleteFunc(list, a.isOpen), "", feedURL); err != nil {
+				return nil, err.Error()
+			}
+			if err := config.SetMeURL(a.cfg.FeedPath(), feedURL); err != nil {
 				return nil, err.Error()
 			}
 			a.cfg.Me.URL = feedURL
@@ -428,7 +433,7 @@ func (a *App) openMetaEditor() tea.Cmd {
 		// Before the save below, which writes the line or takes it out.
 		if stamp != a.cfg.Publish.StampClient {
 			if a.cfg.Path != "" {
-				if err := config.SetStampClient(a.cfg.Path, stamp); err != nil {
+				if err := config.SetStampClient(a.cfg.FeedPath(), stamp); err != nil {
 					return nil, err.Error()
 				}
 			}

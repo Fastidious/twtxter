@@ -165,14 +165,24 @@ func (s *Service) OwnURLs(ff *twtxt.FeedFile) []string {
 // Unpublished reports whether local changes still await a successful hook.
 func (s *Service) Unpublished() bool { return s.Store.Get("unpublished") == "1" }
 
-// StartFresh is for when your feed is another one than before: it forgets
-// what that one had waiting to be published, and its twts and follows.
+// StartFresh is for a feed just set up: when the database was another
+// feed's, it forgets what that one had waiting to be published, and its
+// twts and follows.
 func (s *Service) StartFresh(ctx context.Context) error {
+	own, err := s.Store.Feeds(store.KindOwn)
+	if err != nil {
+		return err
+	}
+	for _, f := range own {
+		if twtxt.SameFeedURL(f.URL, s.Cfg.Me.URL) {
+			return nil // it was here before
+		}
+	}
 	s.setUnpublished(false)
 	s.holdMu.Lock()
 	s.saveHold(nil)
 	s.holdMu.Unlock()
-	_, err := s.SyncOwn(ctx)
+	_, err = s.SyncOwn(ctx)
 	return err
 }
 
