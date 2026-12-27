@@ -595,3 +595,27 @@ func TestOneLocalAccount(t *testing.T) {
 		t.Errorf("accounts:\n%s", s)
 	}
 }
+
+// In the palette, what adds an account comes last, after what is about
+// those there are.
+func TestPaletteAccountsOrder(t *testing.T) {
+	order := func(a *App) string {
+		var labels []string
+		for _, e := range a.paletteEntries() {
+			if e.section == "Accounts" {
+				labels = append(labels, e.label)
+			}
+		}
+		return strings.Join(labels, "|")
+	}
+	h := newPodHarness(t)
+	who := h.app.who()
+	if got, want := order(h.app), "Accounts…|Switch to me@me.example|Disconnect "+who+"…|Add a pod account…|Set up a local feed…"; got != want {
+		t.Errorf("on a pod:\n%s, want\n%s", got, want)
+	}
+	l := newHarness(t, media.ProtoNone)
+	l.app.several = true
+	if got, want := order(l.app), "Accounts…|Remove me@me.example…|Connect to a pod…|Set up a local feed…"; got != want {
+		t.Errorf("on a local feed:\n%s, want\n%s", got, want)
+	}
+}

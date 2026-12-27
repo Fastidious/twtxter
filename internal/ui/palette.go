@@ -214,13 +214,13 @@ func (a *App) paletteEntries() []paletteEntry {
 	}
 	if a.onPod() {
 		add(accounts, ActConnect, "Connect again…")
-		add(accounts, ActAddAccount, "Add a pod account…")
 		add(accounts, ActDisconnect, "Disconnect "+a.who()+"…")
+		add(accounts, ActAddAccount, "Add a pod account…")
 	} else {
-		add(accounts, ActConnect, "Connect to a pod…")
 		if acc := a.account(); a.several && !acc.System {
 			es = append(es, paletteEntry{section: accounts, label: "Remove " + a.who() + "…", run: func() tea.Cmd { return a.removeAccount(acc) }})
 		}
+		add(accounts, ActConnect, "Connect to a pod…")
 	}
 	add(accounts, ActAddFeed, "Set up a local feed…")
 
