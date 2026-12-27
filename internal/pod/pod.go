@@ -232,6 +232,28 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 	return nil
 }
 
+// Info is what a pod tells anyone about itself.
+type Info struct {
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	Version string `json:"version"`
+}
+
+// Info asks whether there's a pod at the address: any other website gives
+// an error. It needs no token.
+func (c *Client) Info(ctx context.Context) (Info, error) {
+	var out struct {
+		Pod Info `json:"pod"`
+	}
+	if err := c.call(ctx, "GET", "/api/session", nil, &out); err != nil {
+		return Info{}, err
+	}
+	if out.Pod.Version == "" || out.Pod.URL == "" {
+		return Info{}, &Error{Status: http.StatusOK, Title: c.Host() + " isn't a twtxter-web pod"}
+	}
+	return out.Pod, nil
+}
+
 // Connecting.
 
 // Code is what to show while waiting for approval: the link to open in a

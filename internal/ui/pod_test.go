@@ -396,7 +396,7 @@ func TestPodMissingStart(t *testing.T) {
 func TestPodStatusBar(t *testing.T) {
 	h := newPodHarness(t)
 	h.sync()
-	if s := h.app.renderStatus(); !strings.Contains(ansi.Strip(s), "● "+h.svc.Pod.Host()) {
+	if s := h.app.renderStatus(); !strings.Contains(ansi.Strip(s), "● ada@"+h.svc.Pod.Host()) {
 		t.Errorf("online: %s", ansi.Strip(s))
 	}
 	h.pod.Fail(func(*http.Request) int { return 503 })
@@ -563,7 +563,7 @@ func TestConnectFromTheInterface(t *testing.T) {
 		// An answer to an earlier attempt changes nothing.
 		a.Update(connectPollMsg{c, c.gen - 1, pod.Connected{Token: "x", Nick: "eve"}, nil})
 		a.Update(connectPollMsg{c, c.gen, pod.Connected{Pending: true}, nil})
-		if a.switched || len(a.overlays) != 1 {
+		if _, ok := a.Switched(); ok || len(a.overlays) != 1 {
 			t.Fatal("connected before it was approved")
 		}
 	}
@@ -571,8 +571,8 @@ func TestConnectFromTheInterface(t *testing.T) {
 	p.Approve()
 	got, err := c.client.Poll(context.Background(), c.code.DeviceCode)
 	a.Update(connectPollMsg{c, c.gen, got, err})
-	if note, ok := a.Switched(); !ok || note != "Connected to "+pod.Host(p.URL)+" as ada" {
-		t.Errorf("switched %v: %q", ok, note)
+	if sw, ok := a.Switched(); !ok || sw.Account != "ada@"+pod.Host(p.URL) || strings.Join(sw.Notes, "") != "Connected to "+pod.Host(p.URL)+" as ada" {
+		t.Errorf("switched %v: %+v", ok, sw)
 	}
 	cfg, warnings, err := config.Load(a.cfg.Path)
 	if err != nil || len(warnings) > 0 || !cfg.OnPod() || cfg.Pod.Nick != "ada" || cfg.Me.Nick != "me" {
@@ -636,8 +636,8 @@ func TestDisconnect(t *testing.T) {
 		case <-time.After(2 * time.Second): // a toast's clock
 		}
 	}
-	if note, ok := h.app.Switched(); !ok || !strings.HasPrefix(note, "Disconnected from") || strings.Contains(note, "but") {
-		t.Errorf("switched %v: %q", ok, note)
+	if sw, ok := h.app.Switched(); !ok || sw.Account != "" || len(sw.Notes) != 1 || !strings.HasPrefix(sw.Notes[0], "Disconnected from") || strings.Contains(sw.Notes[0], "but") {
+		t.Errorf("switched %v: %+v", ok, sw)
 	}
 	if h.pod.Unread(b1) {
 		t.Error("what waited wasn't sent first")

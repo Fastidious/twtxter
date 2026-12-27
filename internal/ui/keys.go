@@ -70,6 +70,8 @@ const (
 	ActImport      Action = "import_follows"
 	ActConnect     Action = "connect_pod"
 	ActDisconnect  Action = "disconnect_pod"
+	ActAccounts    Action = "accounts"
+	ActAddAccount  Action = "add_pod_account"
 )
 
 type binding struct {
@@ -138,6 +140,8 @@ var defaultBindings = []binding{
 	{ActLoadArchive, []string{"L"}, "load archived twts of feed", "App"},
 	{ActPublishCfg, nil, "publishing settings", "App"},
 	{ActSyncCfg, nil, "sync settings: how often feeds are fetched", "App"},
+	{ActAccounts, []string{"a"}, "accounts: switch or add one", "App"},
+	{ActAddAccount, nil, "add an account on a pod", "App"},
 	{ActConnect, nil, "connect to an account on a pod", "App"},
 	{ActDisconnect, nil, "disconnect from the pod", "App"},
 	{ActBackground, []string{"ctrl+z"}, "hide, keep syncing in the background", "App"},

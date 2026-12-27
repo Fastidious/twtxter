@@ -226,7 +226,8 @@ func TestSetupUnreachableNeedsExplicitNewFeed(t *testing.T) {
 	}
 }
 
-// An existing local file is used as is, without fetching anything.
+// An existing local file is used as is, whatever is published: that's only
+// looked at to tell whether the feed is on a pod.
 func TestSetupUsesLocalFile(t *testing.T) {
 	f := newSetupFixture(t)
 	srv := newFeedServer(t, 200, "")
@@ -241,7 +242,7 @@ func TestSetupUsesLocalFile(t *testing.T) {
 	if !press(f.m, "ctrl+s") {
 		t.Fatal(f.m.you.err)
 	}
-	if srv.hits.Load() != 0 || f.feedFile() != local {
+	if srv.hits.Load() != 1 || f.feedFile() != local {
 		t.Errorf("%d requests; feed file %q", srv.hits.Load(), f.feedFile())
 	}
 	if len(f.m.notes) != 1 || !strings.HasPrefix(f.m.notes[0], "Using your feed at ") {

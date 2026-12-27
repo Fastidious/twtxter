@@ -54,10 +54,6 @@ func podSays(err error, client *pod.Client) string {
 	return capitalize(s)
 }
 
-// Switched reports whether the interface quit to open another account,
-// having connected to a pod or disconnected from it, and what to say there.
-func (a *App) Switched() (note string, ok bool) { return a.switchNote, a.switched }
-
 // Close ends what the interface has running on its own.
 func (a *App) Close() { a.stop() }
 
@@ -92,7 +88,7 @@ func (a *App) whyNot(act Action) tea.Cmd {
 	host := a.svc.Pod.Host()
 	switch act {
 	case ActConnect:
-		return a.toast(toastInfo, "You're connected to "+host+" already")
+		return a.toast(toastInfo, "You're connected to "+host+" already. To use another account too, open the accounts ("+a.keys.First(ActAccounts)+") and choose “Add a pod account”")
 	case ActSyncCfg:
 		return a.toast(toastInfo, host+" fetches feeds for you, so there's nothing to set here")
 	}
@@ -181,24 +177,25 @@ func (a *App) onPodSync(msg syncEventMsg) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// podStatus is how the connection is doing, in the status bar.
+// podStatus is whose account it is and how the connection is doing, in the
+// status bar.
 func (a *App) podStatus() string {
-	st, host := a.st, a.svc.Pod.Host()
+	st, who := a.st, a.st.muted.Render(" "+a.who())+a.st.faint.Render(" · ")
 	switch s, _ := a.svc.PodStatus(); {
 	case s == core.PodLost:
-		return st.err.Render("✗ " + host + " disconnected this app: connect again")
+		return st.err.Render("✗") + who + st.err.Render("disconnected: connect again")
 	case s == core.PodOffline:
-		return st.warn.Render("⚠ offline, showing what's saved")
+		return st.warn.Render("⚠") + who + st.warn.Render("offline, showing what's saved")
 	case a.ix.Copying:
 		what := " copying your account"
 		if a.copied > 0 {
 			what += fmt.Sprintf(" · %d %s", a.copied, plural(a.copied, "twt", "twts"))
 		}
-		return st.accent.Render(a.spinner()) + st.muted.Render(what)
+		return st.accent.Render(a.spinner()) + who + st.muted.Render(strings.TrimSpace(what))
 	case a.syncAsked:
-		return st.accent.Render(a.spinner()) + st.muted.Render(" syncing")
+		return st.accent.Render(a.spinner()) + who + st.muted.Render("syncing")
 	}
-	return st.success.Render("●") + st.muted.Render(" "+host)
+	return st.success.Render("●") + st.muted.Render(" "+a.who())
 }
 
 // Reading.
@@ -289,7 +286,7 @@ func (a *App) send(from overlay, fn func(ctx context.Context) (core.Change, erro
 func (a *App) onSent(msg sentMsg) tea.Cmd {
 	a.sending--
 	if msg.err != nil {
-		a.quitting = false
+		stay := a.stay()
 		what := "What you wrote is still here to send again"
 		if c, ok := msg.from.(*composer); ok && c.mode != composeEdit {
 			c.unsent = true
@@ -297,7 +294,7 @@ func (a *App) onSent(msg sentMsg) tea.Cmd {
 		}
 		// Below whatever was opened since.
 		a.overlays = append([]overlay{msg.from}, a.overlays...)
-		return a.toast(toastErr, podSays(msg.err, a.svc.Pod)+".\n"+what)
+		return tea.Batch(a.toast(toastErr, podSays(msg.err, a.svc.Pod)+".\n"+what), stay)
 	}
 	if a.quitting && a.sending == 0 {
 		return a.quitPod()
@@ -323,7 +320,7 @@ func (a *App) podChanged(ch core.Change) tea.Cmd {
 func (a *App) quitPod() tea.Cmd {
 	if a.sending > 0 {
 		a.quitting = true
-		return a.toast(toastInfo, "Sending to "+a.svc.Pod.Host()+" before quitting…")
+		return a.toast(toastInfo, "Sending to "+a.svc.Pod.Host()+" before "+a.leaving()+"…")
 	}
 	a.quitting = true
 	svc := a.svc
@@ -403,24 +400,27 @@ func (a *App) onPodProfile(msg podProfileMsg) {
 
 func (a *App) disconnectPod() tea.Cmd {
 	host := a.svc.Pod.Host()
-	text := "twtxter stops showing your account on " + host + ". Nothing changes there, and the copy on this computer stays, so connecting again is quick."
-	if local, _, err := config.Load(a.cfg.Path); err == nil && local.HasLocal() {
-		text += "\n\nIt goes back to your feed in " + shortPath(local.Me.FeedFile) + "."
-	} else {
+	text := "twtxter stops showing your account " + a.who() + ". Nothing changes on the pod, and the copy on this computer stays, so connecting again is quick."
+	switch next, ok := a.nextAccount(); {
+	case !ok:
 		text += "\n\nYou can then connect to another account, or set up a feed of your own."
+	case next.Local():
+		text += "\n\nIt goes back to your feed in " + shortPath(config.ExpandHome(next.Me.FeedFile)) + "."
+	default:
+		text += "\n\nIt opens " + next.Name() + " instead."
 	}
-	return a.confirm("Disconnect from "+host+"?", text, "Disconnect", func() tea.Cmd {
-		svc, path := a.svc, a.cfg.Path
+	return a.confirm("Disconnect "+a.who()+"?", text, "Disconnect", func() tea.Cmd {
+		svc, path, account := a.svc, a.cfg.Path, a.cfg.Pod
 		home := pod.HomeOf(a.paths.DataDir, a.cfg.Pod.URL, a.cfg.Pod.Nick)
 		a.stop() // the pod ends the stream: that's no news
 		return tea.Batch(a.toast(toastInfo, "Disconnecting…"), func() tea.Msg {
 			// First here: whatever happens next, twtxter is disconnected.
-			if err := config.ClearPod(path); err != nil {
+			if err := config.RemovePod(path, account); err != nil {
 				return disconnectedMsg{err: err}
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			note := "Disconnected from " + host
+			note := "Disconnected from " + host + " as " + account.Nick
 			if err := svc.Disconnect(ctx); err != nil {
 				note += ", but it couldn't be told: remove this app there too, in Settings, Connected apps"
 			}
@@ -436,6 +436,6 @@ func (a *App) onDisconnected(msg disconnectedMsg) tea.Cmd {
 	if msg.err != nil {
 		return a.toast(toastErr, "Still connected: "+msg.err.Error())
 	}
-	a.switched, a.switchNote = true, msg.note
+	a.next = &Switch{Notes: []string{msg.note}}
 	return a.quitNow()
 }

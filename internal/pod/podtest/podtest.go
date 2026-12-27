@@ -42,6 +42,7 @@ type Pod struct {
 	subs   map[chan string]bool
 	sugg   []pod.Suggestion
 	allow  bool
+	files  map[string]string // feed files, by nick: see Serve
 }
 
 type change struct {
@@ -52,11 +53,13 @@ type change struct {
 
 // New starts a pod with nick's account.
 func New(nick string) *Pod {
-	p := &Pod{PageSize: 1000, epoch: 1, token: Token, unread: map[string]bool{}, arch: map[int64][][]string{}, subs: map[chan string]bool{},
+	p := &Pod{PageSize: 1000, epoch: 1, token: Token, unread: map[string]bool{}, arch: map[int64][][]string{}, subs: map[chan string]bool{}, files: map[string]string{},
 		marks: map[string]map[string]bool{"bookmark": {}, "mute-feed": {}, "mute-thread": {}}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/connect", p.connect)
 	mux.HandleFunc("POST /api/connect/poll", p.poll)
+	mux.HandleFunc("GET /api/session", p.session)
+	mux.HandleFunc("GET /{who}/twtxt.txt", p.file)
 	for pattern, h := range map[string]http.HandlerFunc{
 		"DELETE /api/apps/current":        p.disconnect,
 		"GET /api/sync":                   p.sync,
@@ -133,7 +136,36 @@ func (p *Pod) authed(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// session is what the pod tells anyone.
+func (p *Pod) session(w http.ResponseWriter, r *http.Request) {
+	answer(w, http.StatusOK, map[string]any{"pod": pod.Info{Name: "test", URL: p.URL, Version: "0.3.14"}, "setupNeeded": false})
+}
+
+// file is a feed file, at /~nick/twtxt.txt.
+func (p *Pod) file(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	body, ok := p.files[strings.TrimPrefix(r.PathValue("who"), "~")]
+	if !ok || !strings.HasPrefix(r.PathValue("who"), "~") {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprint(w, body)
+}
+
 // What a test sets up, and looks at.
+
+// Serve has the pod publish body as nick's feed file, "" for none, and
+// returns where.
+func (p *Pod) Serve(nick, body string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.files[nick] = body; body == "" {
+		delete(p.files, nick)
+	}
+	return p.URL + "/~" + nick + "/twtxt.txt"
+}
 
 // AddFeed adds a feed, or changes the one at its URL, and returns its
 // number. The URL is made from the nick when there's none.

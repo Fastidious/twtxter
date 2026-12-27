@@ -299,7 +299,7 @@ func (c *Config) loadSystem() []string {
 		if sys.Me.Nick == "" {
 			sys.Me.Nick = "%user"
 		}
-		c.Me = sys.For(CurrentAccount())
+		c.Me = sys.For(CurrentLogin())
 	}
 	c.System = sys
 	return warnings

@@ -20,6 +20,7 @@ import (
 
 func (a *App) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.quitting && msg.String() == "ctrl+c" {
+		a.next = nil
 		return a.quitNow() // don't wait for publishing after all
 	}
 	if a.ix == nil {
@@ -46,6 +47,7 @@ func (a *App) do(act Action) tea.Cmd {
 	}
 	switch act {
 	case ActQuit:
+		a.next = nil // for good, also when it was about to switch
 		return a.quit()
 	case ActBackground:
 		return a.hideInBackground()
@@ -212,8 +214,12 @@ func (a *App) do(act Action) tea.Cmd {
 		return a.importFollows()
 	case ActMetadata:
 		return a.openMetaEditor()
+	case ActAccounts:
+		return a.openAccounts()
 	case ActConnect:
-		return a.openConnect()
+		return a.openConnect(a.onPod())
+	case ActAddAccount:
+		return a.openConnect(false)
 	case ActDisconnect:
 		return a.disconnectPod()
 	case ActPublishCfg:

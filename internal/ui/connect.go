@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,12 +44,14 @@ type connector struct {
 	code   pod.Code
 	why    string // what went wrong
 	said   string // what a key just did
+	add    bool   // another account, next to those here
 	gen    int    // tells this attempt's answers from earlier ones'
 	ctx    context.Context
 	stop   context.CancelFunc
 	frame  int
 
 	account *config.Pod // connected: whose account it is
+	had     bool        // it was here already
 }
 
 // The messages are for the connector they name, and its current attempt.
@@ -257,29 +260,43 @@ func (c *connector) fail(why string) {
 	c.step, c.why = connectFailed, why
 }
 
-// connected keeps the account's token, and names the account in the
-// config.
+// connected keeps the account's token, and adds the account to the config
+// unless it's there already.
 func (c *connector) connected(got pod.Connected) (bool, tea.Cmd) {
 	c.end()
 	account := config.Pod{URL: c.client.URL, Nick: got.Nick}
-	err := pod.HomeOf(c.paths.DataDir, account.URL, account.Nick).SaveToken(got.Token)
-	if err == nil {
-		err = config.SetPod(c.paths.ConfigFile, account)
+	home := pod.HomeOf(c.paths.DataDir, account.URL, account.Nick)
+	was, _ := home.Token()
+	if cfg, _, err := config.Load(c.paths.ConfigFile); err == nil {
+		list, _ := cfg.Accounts()
+		c.had = slices.ContainsFunc(list, func(a config.Account) bool { return a.Is(account.Name()) })
 	}
-	if err != nil {
-		// Don't leave the pod with an app nobody uses.
-		client := c.client
-		client.Token = got.Token
-		c.fail("The pod approved it, but it couldn't be saved here: " + err.Error())
-		return false, func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_ = client.Disconnect(ctx)
-			return nil
+	err := home.SaveToken(got.Token)
+	if err == nil {
+		if err = config.AddPod(c.paths.ConfigFile, account); err != nil && was != "" {
+			_ = home.SaveToken(was)
 		}
 	}
+	if err != nil {
+		c.fail("The pod approved it, but it couldn't be saved here: " + err.Error())
+		return false, c.forget(got.Token)
+	}
 	c.account = &account
+	if was != "" && was != got.Token {
+		return true, c.forget(was)
+	}
 	return true, nil
+}
+
+// forget gives a token back, so the pod isn't left with an app nobody uses.
+func (c *connector) forget(token string) tea.Cmd {
+	client := pod.New(c.client.URL, token, c.version)
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = client.Disconnect(ctx)
+		return nil
+	}
 }
 
 // noCode says why the pod didn't give a code.
@@ -310,8 +327,12 @@ func (c *connector) view(maxH int) string {
 		if c.said != "" {
 			wait = spin + st.muted.Render(c.said+" Waiting for you to approve it") + st.faint.Render(" · "+fmtLeft(left)+" left")
 		}
+		open := "Open this link in a browser, on this computer or any other device, and sign in:"
+		if c.add {
+			open = "Open this link in a browser, on this computer or any other device, signed in as the account to add. If the browser has another one open, sign out there first or use a private window:"
+		}
 		body := strings.Join([]string{
-			para("Open this link in a browser, on this computer or any other device, and sign in:"), "",
+			para(open), "",
 			strings.Join(link, "\n"), "",
 			para("It asks whether to connect “" + appName() + "”. Check that it shows this code, then choose Approve:"), "",
 			"  " + st.accent.Bold(true).Render(c.code.Code), "",
@@ -327,14 +348,24 @@ func (c *connector) view(maxH int) string {
 // connectOverlay is the connector in the interface.
 type connectOverlay struct{ c *connector }
 
-func (a *App) openConnect() tea.Cmd {
-	address, more := "", "Your feed in "+shortPath(a.cfg.Me.FeedFile)+" and its settings stay as they are, and come back when you disconnect."
+// openConnect connects to an account on a pod: again to the one open, or
+// to one to add.
+func (a *App) openConnect(again bool) tea.Cmd {
+	address, more := "", "Your feed in "+shortPath(a.cfg.Me.FeedFile)+" and its settings stay as they are"
 	if a.onPod() {
+		more = "The accounts you have here stay as they are"
+	}
+	more += "."
+	if k := a.keys.First(ActAccounts); k != "" {
+		more += " Press " + k + " to switch between them."
+	}
+	if again {
 		address, more = a.cfg.Pod.URL, ""
 	}
 	c := newConnector(a.st, a.paths, a.version, a.width-4, address, more)
+	c.add = a.onPod() && !again
 	a.overlays = append(a.overlays, &connectOverlay{c})
-	if a.onPod() { // again: the address is known
+	if again { // the address is known
 		return c.ask(address)
 	}
 	return nil
@@ -343,8 +374,15 @@ func (a *App) openConnect() tea.Cmd {
 func (o *connectOverlay) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 	done, cmd := o.c.update(msg)
 	if done && o.c.account != nil {
-		a.switched, a.switchNote = true, "Connected to "+pod.Host(o.c.account.URL)+" as "+o.c.account.Nick
-		return true, tea.Batch(cmd, a.quit())
+		note := "Connected to " + pod.Host(o.c.account.URL) + " as " + o.c.account.Nick
+		if o.c.add && o.c.had {
+			note = o.c.account.Name() + " was here already. To add another account, sign in to the pod as that one in your browser first"
+		}
+		sw := Switch{Account: o.c.account.Name(), Notes: []string{note}}
+		if cmd != nil {
+			sw.After = func() { cmd() }
+		}
+		return true, a.switchTo(sw)
 	}
 	return done, cmd
 }

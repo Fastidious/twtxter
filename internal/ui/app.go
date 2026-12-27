@@ -130,8 +130,10 @@ type App struct {
 	toldLost   bool            // the user was told the pod disconnected this app
 	asked      map[string]bool // conversations the pod was asked for, by root: true once it answered
 	sending    int             // changes on their way to the pod
-	switched   bool            // quit to open another account
-	switchNote string          // what to say there
+
+	// Several accounts (see accounts.go).
+	next    *Switch // what to open once it quits
+	several bool    // there's more than one account
 
 	draft       string // unsent composer text
 	inactiveSel bool   // rendering the list's selection while another pane has focus
@@ -220,6 +222,8 @@ func New(o Options) *App {
 		}
 	}
 	a.ownMod = o.Service.OwnModTime()
+	_, list := a.accountList()
+	a.several = len(list) > 1
 	return a
 }
 
@@ -1337,6 +1341,9 @@ func (a *App) renderStatus() string {
 		parts = append(parts, hold)
 	} else if a.svc.Unpublished() {
 		parts = append(parts, st.warn.Render("⇡ unpublished ("+a.keys.Keys(ActRetryHook)+")"))
+	}
+	if a.several && !a.onPod() {
+		parts = append([]string{st.muted.Render(a.who())}, parts...)
 	}
 	leftS := left + " " + strings.Join(parts, st.faint.Render(" · "))
 	hints := a.hints()

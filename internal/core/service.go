@@ -4,6 +4,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -163,6 +164,17 @@ func (s *Service) OwnURLs(ff *twtxt.FeedFile) []string {
 
 // Unpublished reports whether local changes still await a successful hook.
 func (s *Service) Unpublished() bool { return s.Store.Get("unpublished") == "1" }
+
+// StartFresh is for when your feed is another one than before: it forgets
+// what that one had waiting to be published, and its twts and follows.
+func (s *Service) StartFresh(ctx context.Context) error {
+	s.setUnpublished(false)
+	s.holdMu.Lock()
+	s.saveHold(nil)
+	s.holdMu.Unlock()
+	_, err := s.SyncOwn(ctx)
+	return err
+}
 
 func (s *Service) setUnpublished(on bool) {
 	v := ""

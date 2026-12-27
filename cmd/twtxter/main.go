@@ -13,12 +13,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"git.mills.io/fastidious/twtxter/fetch"
 	"git.mills.io/fastidious/twtxter/internal/background"
 	"git.mills.io/fastidious/twtxter/internal/config"
 	"git.mills.io/fastidious/twtxter/internal/core"
@@ -105,6 +107,7 @@ func run() error {
 	paths := config.DefaultPaths()
 	cfgPath := flag.String("config", paths.ConfigFile, "path to the config file")
 	debug := flag.Bool("debug", false, "write a debug log to the data directory")
+	account := flag.String("account", "", "open this account: nick@host, or local")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -128,24 +131,118 @@ func run() error {
 
 	if t, ok := background.FromEnv(); ok {
 		cfg, _, err := config.Load(paths.ConfigFile)
-		if err != nil || !cfg.Configured() {
+		if err != nil {
 			return err
 		}
+		list, _ := cfg.Accounts()
+		acc, err := config.FindAccount(list, *account)
+		if err != nil {
+			return err
+		}
+		cfg.Use(acc)
 		return runBackground(cfg, paths, t)
 	}
-	// Connecting to a pod, or disconnecting, opens the other account.
-	var notes []string
+	// Switching accounts, or adding or removing one, opens another.
+	p := program{paths: paths, debug: *debug}
+	next := ui.Switch{Account: *account}
 	for {
-		note, again, err := open(paths, *debug, notes)
+		sw, again, err := p.open(next)
 		if err != nil || !again {
 			return err
 		}
-		notes = []string{note}
+		if next = sw; sw.After != nil {
+			go sw.After()
+		}
 	}
 }
 
-// openAccount opens the account the configuration names, the local feed or
-// one on a pod, each with a database of its own.
+// program is what stays the same while accounts come and go.
+type program struct {
+	paths config.Paths
+	debug bool
+	// caps is what the terminal can do, with images.protocol set to
+	// capsFor: asking it takes a moment, so it's asked once.
+	caps    *media.Caps
+	capsFor string
+}
+
+func (p *program) probe(protocol string) media.Caps {
+	if p.caps == nil || p.capsFor != protocol {
+		c := media.Probe(protocol)
+		log.Printf("terminal %q: inline=%s overlay=%s cell=%dx%d tmux=%v", c.Term, c.Inline, c.Overlay, c.CellW, c.CellH, c.Tmux)
+		p.caps, p.capsFor = &c, protocol
+	}
+	return *p.caps
+}
+
+// choose picks the account to open: the one asked for, else the one used
+// last. A local feed that's on a pod can't be opened (see core.PodCheck):
+// that's an error when it was asked for, else another account is picked,
+// and refused says why. ok is false when there's none to open.
+//
+// Whether the local feed is on a pod is looked up where it's published when
+// it wasn't the account used last. Otherwise only the accounts connected
+// here are asked, so an ordinary start waits for nothing.
+func (p *program) choose(cfg *config.Config, list []config.Account, sw ui.Switch) (acc config.Account, refused string, ok bool, err error) {
+	recent := config.Recent(p.paths.DataDir, p.paths.ConfigFile)
+	if sw.Account != "" {
+		if acc, err = config.FindAccount(list, sw.Account); err != nil {
+			return acc, "", false, err
+		}
+	} else if acc, ok = config.ChooseAccount(list, recent); !ok {
+		return acc, "", false, nil
+	}
+	if !acc.Local() || sw.Checked || cfg.SystemMe {
+		return acc, "", true, nil
+	}
+	check := p.podCheck(cfg, list)
+	urls := core.LocalURLs(acc.Me)
+	onPod := check.Connected(urls...)
+	if onPod == nil && (len(recent) == 0 || recent[0] != config.LocalName) {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		onPod = check.Find(ctx, urls...)
+	}
+	switch {
+	case onPod == nil:
+		return acc, "", true, nil
+	case sw.Account != "":
+		return acc, "", false, onPod
+	}
+	rest := slices.DeleteFunc(slices.Clone(list), config.Account.Local)
+	acc, ok = config.ChooseAccount(rest, recent)
+	return acc, onPod.Error(), ok, nil
+}
+
+func (p *program) podCheck(cfg *config.Config, list []config.Account) core.PodCheck {
+	return core.NewPodCheck(p.paths.DataDir, list, fetch.New(5*time.Second, cfg.Sync.MaxFeedBytes), version)
+}
+
+// setUp shows the setup, and says what to open then. Only a local feed is
+// set up when there are other accounts, and leaving that goes back to the
+// one used last.
+func (p *program) setUp(cfg *config.Config, list []config.Account, local bool, why string) (next ui.Switch, again bool, err error) {
+	o := ui.SetupOptions{Local: local, Note: why, Check: p.podCheck(cfg, list)}
+	if cfg.HasLocal() && !cfg.SystemMe {
+		me := cfg.Me
+		o.Replaces = &me
+	}
+	name, notes, err := ui.RunSetup(p.paths, version, o)
+	switch {
+	case err != nil:
+		return next, false, err
+	case name == "" && local:
+		return next, true, nil
+	case name == "":
+		fmt.Println("Setup cancelled. Run twtxter again when you're ready.")
+		return next, false, nil
+	}
+	fresh := name == config.LocalName && o.Replaces != nil
+	return ui.Switch{Account: name, Checked: true, Fresh: fresh, Notes: notes}, true, nil
+}
+
+// openAccount opens the account the configuration is for (see config.Use),
+// the local feed or one on a pod, each with a database of its own.
 func openAccount(cfg *config.Config, paths config.Paths) (*core.Service, *store.Store, error) {
 	if !cfg.OnPod() {
 		st, err := store.Open(filepath.Join(paths.DataDir, "twtxter.db"))
@@ -174,33 +271,45 @@ func openAccount(cfg *config.Config, paths config.Paths) (*core.Service, *store.
 	return core.NewOnPod(cfg, st, pod.New(address, token, version), version), st, nil
 }
 
-// open shows the interface for the configured account, setting one up
-// first if there's none. again reports that it quit to open another, note
-// what to say there.
-func open(paths config.Paths, debug bool, notes []string) (note string, again bool, err error) {
+// open shows the interface for an account, setting one up first if there's
+// none. again reports that it quit to open something else, and next what.
+func (p *program) open(sw ui.Switch) (next ui.Switch, again bool, err error) {
+	paths, notes := p.paths, sw.Notes
 	cfg, warnings, err := config.Load(paths.ConfigFile)
-	switch {
-	case errors.Is(err, config.ErrNotExist) || err == nil && !cfg.Configured():
-		var found []string
-		cfg, found, err = ui.RunSetup(paths, version)
-		if err != nil {
-			return "", false, err
-		}
-		if cfg == nil {
-			fmt.Println("Setup cancelled. Run twtxter again when you're ready.")
-			return "", false, nil
-		}
-		notes = append(notes, found...)
-	case err != nil:
-		return "", false, err
+	missing := errors.Is(err, config.ErrNotExist)
+	if err != nil && !missing {
+		return next, false, err
 	}
+	list, more := cfg.Accounts()
+	warnings = append(warnings, more...)
+	if missing && len(list) > 0 {
+		// The accounts' files are there without a config.toml: give the
+		// settings a place.
+		if err := config.WriteNew(paths.ConfigFile, config.Me{}, ""); err != nil {
+			return next, false, err
+		}
+	}
+	if sw.Setup {
+		return p.setUp(cfg, list, true, "")
+	}
+	acc, refused, ok, err := p.choose(cfg, list, sw)
+	if err != nil {
+		return next, false, err
+	}
+	if !ok {
+		return p.setUp(cfg, list, false, refused)
+	}
+	if refused != "" {
+		warnings = append(warnings, refused)
+	}
+	cfg.Use(acc)
 	// On a server whose system file gives you a feed, the web server
 	// publishes the file itself: a missing one is a feed not started yet.
 	_, statErr := os.Stat(cfg.Me.FeedFile)
 	if !cfg.OnPod() && cfg.SystemMe && errors.Is(statErr, os.ErrNotExist) {
 		note, err := core.CreateSystemFeed(context.Background(), cfg, twtxt.AnonymousUserAgent(version))
 		if err != nil {
-			return "", false, fmt.Errorf("creating your feed: %w", err)
+			return next, false, fmt.Errorf("creating your feed: %w", err)
 		}
 		notes = append(notes, note)
 		statErr = nil
@@ -210,11 +319,11 @@ func open(paths config.Paths, debug bool, notes []string) (note string, again bo
 	if !cfg.OnPod() && errors.Is(statErr, os.ErrNotExist) {
 		restored, ok, err := ui.RunRecover(cfg, version)
 		if err != nil {
-			return "", false, err
+			return next, false, err
 		}
 		if !ok {
 			fmt.Println("twtxter needs your feed file to start. Run twtxter again when you're ready.")
-			return "", false, nil
+			return next, false, nil
 		}
 		notes = append(notes, restored...)
 	}
@@ -226,41 +335,45 @@ func open(paths config.Paths, debug bool, notes []string) (note string, again bo
 
 	svc, st, err := openAccount(cfg, paths)
 	if err != nil {
-		return "", false, err
+		return next, false, err
 	}
 	defer st.Close()
-
-	caps := media.Probe(cfg.Images.Protocol)
-	log.Printf("terminal %q: inline=%s overlay=%s cell=%dx%d tmux=%v", caps.Term, caps.Inline, caps.Overlay, caps.CellW, caps.CellH, caps.Tmux)
+	if sw.Fresh {
+		if err := svc.StartFresh(context.Background()); err != nil {
+			warnings = append(warnings, err.Error())
+		}
+	}
+	if err := config.Remember(paths.DataDir, paths.ConfigFile, acc.Name()); err != nil {
+		warnings = append(warnings, "This account won't be the one that opens next time: "+err.Error())
+	}
 
 	app := ui.New(ui.Options{
 		Service:  svc,
 		Config:   cfg,
 		Paths:    paths,
-		Caps:     caps,
+		Caps:     p.probe(cfg.Images.Protocol),
 		Version:  version,
 		Commit:   commit(),
 		Warnings: warnings,
 		Notes:    notes,
 		Hide: func(t background.Terminal) error {
-			return hide(paths, debug, t)
+			return hide(paths, p.debug, acc.Name(), t)
 		},
 	})
-	p := tea.NewProgram(app)
-	_, err = p.Run()
+	_, err = tea.NewProgram(app).Run()
 	app.Close()
 	_ = st.Set("session_end", time.Now().Format(time.RFC3339))
 	if err == nil && app.Hidden() {
 		fmt.Println("twtxter keeps syncing in the background: run twtxter to open it.")
 	}
-	note, again = app.Switched()
-	return note, again && err == nil, err
+	next, again = app.Switched()
+	return next, again && err == nil, err
 }
 
-// hide starts the twtxter that keeps syncing in this terminal once the
-// interface quits (ctrl+z): this executable again, detached, replacing
-// any other.
-func hide(paths config.Paths, debug bool, t background.Terminal) error {
+// hide starts the twtxter that keeps the account syncing in this terminal
+// once the interface quits (ctrl+z): this executable again, detached,
+// replacing any other.
+func hide(paths config.Paths, debug bool, account string, t background.Terminal) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -272,7 +385,7 @@ func hide(paths config.Paths, debug bool, t background.Terminal) error {
 	if err := background.Stop(paths.DataDir, 10*time.Second); err != nil && !errors.Is(err, background.ErrNotRunning) {
 		return err
 	}
-	args := []string{"-config", cfgPath}
+	args := []string{"-config", cfgPath, "-account", account}
 	if debug {
 		args = append(args, "-debug")
 	}

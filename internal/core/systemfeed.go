@@ -78,7 +78,7 @@ func CreateSystemFeed(ctx context.Context, cfg *config.Config, ua string) (strin
 }
 
 // accountHome is your home folder (a variable for tests).
-var accountHome = func() string { return config.CurrentAccount().Home }
+var accountHome = func() string { return config.CurrentLogin().Home }
 
 // mkdirReadable makes dir and any missing parent, each readable by
 // everyone (0755) whatever the umask. Folders that exist are left alone.

@@ -658,7 +658,7 @@ func TestTallFormsScroll(t *testing.T) {
 		"metadata":   (*App).openMetaEditor,
 		"publishing": (*App).openPublishSettings,
 		"sync":       (*App).openSyncSettings,
-		"connect":    (*App).openConnect,
+		"connect":    func(a *App) tea.Cmd { return a.openConnect(false) },
 	} {
 		for _, sz := range [][2]int{{80, 20}, {80, 24}, {80, 30}, {160, 48}} {
 			t.Run(fmt.Sprintf("%s %dx%d", name, sz[0], sz[1]), func(t *testing.T) {
@@ -744,7 +744,7 @@ func TestPalette(t *testing.T) {
 			t.Errorf("palette still has %q", l)
 		}
 	}
-	want := []string{"Write", "Selected twt", "Views", "Reading", "Feeds", "Your feed", "Appearance", "App"}
+	want := []string{"Write", "Selected twt", "Views", "Reading", "Feeds", "Your feed", "Accounts", "Appearance", "App"}
 	if strings.Join(sections, ",") != strings.Join(want, ",") {
 		t.Errorf("sections = %v, want %v", sections, want)
 	}

@@ -198,11 +198,22 @@ func (a *App) paletteEntries() []paletteEntry {
 	} else {
 		add(mine, ActRetryHook, "Publish now")
 	}
+
+	const accounts = "Accounts"
+	add(accounts, ActAccounts, "Accounts…")
+	_, all := a.accountList()
+	for _, acc := range all {
+		if a.isOpen(acc) {
+			continue
+		}
+		es = append(es, paletteEntry{section: accounts, label: "Switch to " + accountLabel(acc), run: func() tea.Cmd { return a.goToAccount(acc.Name()) }})
+	}
 	if a.onPod() {
-		add(mine, ActConnect, "Connect again…")
-		add(mine, ActDisconnect, "Disconnect from "+a.svc.Pod.Host()+"…")
+		add(accounts, ActConnect, "Connect again…")
+		add(accounts, ActAddAccount, "Add a pod account…")
+		add(accounts, ActDisconnect, "Disconnect "+a.who()+"…")
 	} else {
-		add(mine, ActConnect, "Connect to a pod…")
+		add(accounts, ActConnect, "Connect to a pod…")
 	}
 
 	const look = "Appearance"

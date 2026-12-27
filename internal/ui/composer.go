@@ -624,6 +624,9 @@ func (c *composer) View(a *App) string {
 		keys = st.warn.Render("Replace your other draft? y · any key to go back")
 	}
 	foot := headerLine(st.faint.Render(keys), count, inner)
+	if a.namesAccount() {
+		title = ansi.Truncate(title+" · "+a.who(), inner, "…")
+	}
 	return a.modal(title, strings.Join(parts, "\n"), foot, w)
 }
 

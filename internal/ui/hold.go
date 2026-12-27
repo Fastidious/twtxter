@@ -97,21 +97,34 @@ func (a *App) quit() tea.Cmd {
 		return a.quitPod()
 	}
 	if a.quitting {
-		return a.toast(toastInfo, "Still publishing your feed: twtxter quits once it's published (ctrl+c quits now)")
+		verb := "quits"
+		if a.next != nil {
+			verb = "switches"
+		}
+		return a.toast(toastInfo, "Still publishing your feed: twtxter "+verb+" once it's published (ctrl+c quits now)")
 	}
 	if _, ok := a.svc.Holding(); ok {
 		a.quitting = true
-		return tea.Batch(a.toast(toastInfo, "Publishing your feed before quitting…"), a.releaseHold())
+		return tea.Batch(a.toast(toastInfo, "Publishing your feed before "+a.leaving()+"…"), a.releaseHold())
 	}
 	if a.hooksRunning > 0 {
 		a.quitting = true
-		return a.toast(toastInfo, "Publishing your feed before quitting…")
+		return a.toast(toastInfo, "Publishing your feed before "+a.leaving()+"…")
 	}
 	return a.quitNow()
 }
 
+// leaving is what quitting is for.
+func (a *App) leaving() string {
+	if a.next != nil {
+		return "switching"
+	}
+	return "quitting"
+}
+
 func (a *App) quitNow() tea.Cmd {
 	_ = a.svc.Store.Set("session_end", time.Now().Format(time.RFC3339))
+	_ = a.svc.Store.Set(keyHiddenDraft, a.draft)
 	return tea.Quit
 }
 
@@ -122,8 +135,7 @@ func (a *App) quitAfterHook(r core.HookResult) tea.Cmd {
 		return nil
 	}
 	if r.Err != nil {
-		a.quitting = false
-		return nil
+		return a.stay()
 	}
 	if a.hooksRunning > 0 {
 		return nil

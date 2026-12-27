@@ -12,6 +12,7 @@ A terminal client for [twtxt](https://twtxt.dev), the decentralised microblog ma
   - [Coming from twtxt](#coming-from-twtxt)
   - [Files](#files)
 - [On a pod](#on-a-pod)
+  - [Several accounts](#several-accounts)
 - [On a shared server](#on-a-shared-server)
   - [Setting it up](#setting-it-up)
   - [Everyone on the server](#everyone-on-the-server)
@@ -64,6 +65,7 @@ Replies follow the twtxt convention, so they thread the same way whichever clien
 - **Web, Gemini and Gopher:** `https://`, `gemini://` and `gopher://` feeds alike, avatars and images included. Gemini certificates are trusted on first use ([Gemini certificates](#gemini-certificates)). Neither protocol has conditional requests, so twtxter skips the work when a download hasn't changed.
 - **Your feed stays a plain file:** post, reply, edit, delete, follow (as `# follow` lines in your feed) and edit metadata. A publish hook you choose uploads it after each change ([Publishing](#publishing)). Each save stamps `# client = twtxter/<version>`, unless you turn that off: **Client** in the metadata form (`M`).
 - **Or an account on a pod:** a [twtxter-web](https://git.mills.io/fastidious/twtxter-web) pod such as twtxter.com, the same as on the web ([On a pod](#on-a-pod)).
+- **Several accounts:** a local feed and any number of pod accounts, with `a` to switch between them ([Several accounts](#several-accounts)).
 - **All current twtxt.dev extensions:** Twt Hash v1 and v2 (the v2 epoch is 2026‑07‑01), Twt Subject, Multiline (U+2028), Metadata, the multi-user User-Agent, and Archive Feeds, both reading `# prev` chains and rotating your own feed. The deprecated Hash Tag is rendered only.
 - **Configurable:** TOML config, every key remappable, five built-in themes plus your own, and light and dark detection.
 
@@ -79,7 +81,7 @@ go install git.mills.io/fastidious/twtxter/cmd/twtxter@latest
 
 Or from a clone: `make install` (or `make build`, for `bin/twtxter`).
 
-Flags: `--config path`, `--debug` (writes `debug.log` to the data directory), `--version`.
+Flags: `--config path`, `--account name` (`nick@host`, or `local`: see [Several accounts](#several-accounts)), `--debug` (writes `debug.log` to the data directory), `--version`.
 
 ### First run
 
@@ -88,6 +90,8 @@ twtxter asks for your feed's public URL and where to keep your local `twtxt.txt`
 - **A local file** that exists is used as is.
 - **A feed published at the URL** (https, http, Gemini or Gopher) is imported, with its archives (the `# prev` chain), and your nick is taken from it.
 - **A new, empty feed** is offered straight away only when the server says nothing is there. If the URL can't be read (offline, a timeout, an error page), `enter` tries again and `ctrl+n` starts a new feed anyway, since publishing it would replace what's there.
+
+A feed that's on a pod can't be a local one too: twtxter says which pod it's on, and offers to connect to it ([Several accounts](#several-accounts)).
 
 Then it asks for your nick and an optional publish command. If your feed file later goes missing (say, the config was copied to another machine), twtxter fetches it back from your URL, archives included, before starting.
 
@@ -108,8 +112,10 @@ XDG locations, also on macOS:
 | What | Where |
 |---|---|
 | Config | `~/.config/twtxter/config.toml` |
+| Pod accounts after the first | `~/.config/twtxter/accounts/<nick>@<pod>.toml` |
 | Custom themes | `~/.config/twtxter/themes/*.toml` |
 | Database (cache, read state, bookmarks) | `~/.local/share/twtxter/twtxter.db` |
+| The accounts used last | `~/.local/share/twtxter/recent-accounts.json` |
 | A pod account: its copy, and its access token | `~/.local/share/twtxter/pods/<pod>-<nick>/` |
 | Image cache | `~/.cache/twtxter/media` |
 
@@ -129,9 +135,22 @@ twtxter copies the account and keeps it up to date while open:
 - **Offline:** everything copied stays readable and searchable. Read marks, bookmarks and mutes are sent when the pod is back. Posting, editing and following need the pod: what can't be sent comes back to retry or keep as a draft.
 - **Your profile (`M`):** description, links and, with twtxterd v0.3.5 or later, whether the pod names its software in your feed (**Client**). The avatar and the rest are in the pod's settings.
 
-Your local feed is left alone meanwhile: `[me]`, `[publish]` and the feed file stay as they are, and no hook runs. "Disconnect from…" in the palette brings it back; for a computer you no longer have, disconnect it under Connected apps in the pod's settings.
+Your local feed is left alone meanwhile: `[me]`, `[publish]` and the feed file stay as they are, and no hook runs.
 
-twtxter keeps one account open at a time. The pod needs twtxter-web v0.1.52 or later.
+"Disconnect…" in the palette removes the open account from this computer and opens the one used before it. For a computer you no longer have, disconnect it under Connected apps in the pod's settings.
+
+The pod needs twtxter-web v0.1.52 or later.
+
+### Several accounts
+
+twtxter can have one local feed and any number of pod accounts, also several on one pod. `a` lists them: `↑` `↓` and `⏎`, or `1`…`9`, open one, and "Add a pod account…" connects another. To add a second account on the same pod, open the link in a browser signed in as that account. The status bar and the composer say whose account it is, and the palette has "Switch to…" for each.
+
+- **One is open at a time.** Only that one syncs, also in the background after `ctrl+z`; the others catch up when you open them.
+- **Switching** sends or publishes what's waiting first, as quitting does. If your local feed can't be published, twtxter stays on it and says why. Each account keeps its own unsent draft.
+- **Starting** opens the account used last. `twtxter --account ada@pod.example` (or just `ada`, when only one account has that nick) opens another, and `--account local` your local feed.
+- **A feed on a pod isn't opened as a local feed too:** both would publish it, each without the other's changes. twtxter says which pod it's on, and "Set up a local feed…" in the same list makes another one: it takes the place of `[me]` and the publish command in `config.toml`, and leaves the old feed file where it is. twtxter looks this up when you switch to the local feed or set one up, not at every start; when it can't look (say, offline), a local feed you already have still opens.
+
+Filters, keys, theme and the other settings in `config.toml` are shared by all accounts.
 
 ## On a shared server
 
@@ -248,6 +267,7 @@ The defaults use arrows and mnemonics. `?` lists them all, and `ctrl+p` (or `:`)
 | | | `b` `m` `f` `p` | bookmark, mute, follow, profile | `ctrl+r` | refresh |
 | | | `N` | rename a feed you follow | `8` | everyone on the pod ([on a pod](#on-a-pod)) or [on the server](#everyone-on-the-server) |
 | | | `u` `x` | toggle read, raw text | `F` `M` `P` | follow URL, edit metadata, retry publish |
+| | | | | `a` | [accounts](#several-accounts): switch or add one |
 | | | | | `A` `T` `B` `L` | mark this view as read, next theme, hide bots, load archive |
 | | | | | `ctrl+z` | hide, keep syncing in the background |
 
@@ -286,7 +306,7 @@ twtxter writes a commented `config.toml` on the first run (not [on a shared serv
 | Setting | Default | Meaning |
 |---|---|---|
 | `me.nick`, `me.url`, `me.feed_file` | — | your nick, public URL (used for twt hashes) and local file |
-| `pod.url`, `pod.nick` | — | the [pod](#on-a-pod) account in use, written by connecting and removed by disconnecting; `me` and `publish` wait meanwhile |
+| `pod.url`, `pod.nick` | — | a [pod](#on-a-pod) account, written by connecting and removed by disconnecting. Further ones have a file each in `accounts/`, with the same `[pod]` table ([Several accounts](#several-accounts)) |
 | `publish.hook`, `publish.timeout` | `""`, `"60s"` | see [Publishing](#publishing) |
 | `publish.delay`, `publish.delay_for` | `false`, `"3m"` | see [Delaying new twts](#delaying-new-twts) |
 | `publish.stamp_client` | `true` | write `# client = twtxter/<version>` into your feed file with each save. `false` removes that line on the next save. **Client** in the metadata form (`M`) switches it and saves your feed at once. [On a pod](#on-a-pod), the pod writes the line and has its own setting |

@@ -37,7 +37,8 @@ const syncEvery = 30 * time.Second
 // replace it: they don't run in a terminal).
 var canHide = background.Supported
 
-// What a hide leaves in the store for the interface's next start.
+// What a hide leaves in the store for the interface's next start. Quitting
+// leaves the draft too.
 const (
 	keyHiddenDraft  = "hidden_draft"
 	keyAwayNew      = "away_new"
@@ -64,15 +65,15 @@ func (a *App) hideInBackground() tea.Cmd {
 	if err := a.hide(t); err != nil {
 		return a.toast(toastErr, "Can't keep syncing in the background: "+err.Error())
 	}
-	a.hidden = true
+	a.hidden, a.next = true, nil
 	st := a.svc.Store
 	_ = st.Set(keyHiddenDraft, a.draft)
 	_ = st.Set("session_end", time.Now().Format(time.RFC3339))
 	return tea.Quit
 }
 
-// restoreHidden picks up what the last hide left: the unsent draft, and
-// how much arrived meanwhile (for a toast).
+// restoreHidden picks up what the last hide or quit left: the unsent
+// draft, and how much arrived meanwhile (for a toast).
 func (a *App) restoreHidden() {
 	st := a.svc.Store
 	if d := st.Get(keyHiddenDraft); d != "" {

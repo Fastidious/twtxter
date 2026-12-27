@@ -104,7 +104,7 @@ func parsePasswd(b []byte) []passwdAccount {
 func findLocal(sys *config.System, accounts []passwdAccount) map[string]serverFeed {
 	out := map[string]serverFeed{}
 	for _, a := range accounts {
-		me := sys.For(config.Account{User: a.Name, Home: a.Home})
+		me := sys.For(config.Login{User: a.Name, Home: a.Home})
 		if me.URL == "" || me.FeedFile == "" || !fetch.Supported(me.URL) {
 			continue
 		}

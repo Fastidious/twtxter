@@ -50,19 +50,19 @@ func (s *System) Complete() bool {
 	return s != nil && s.Me.FeedFile != "" && s.Me.URL != ""
 }
 
-// Account is a local account, the one the system file's variables are
-// expanded for.
-type Account struct {
+// Login is an account on this computer, the one the system file's
+// variables are expanded for.
+type Login struct {
 	User string
 	Home string
 }
 
-// CurrentAccount is the account twtxter runs as, from the system's user
+// CurrentLogin is the account twtxter runs as, from the system's user
 // database ($USER can be stale after su), else from the environment.
-func CurrentAccount() Account {
-	var a Account
+func CurrentLogin() Login {
+	var a Login
 	if u, err := user.Current(); err == nil {
-		a = Account{User: u.Username, Home: u.HomeDir}
+		a = Login{User: u.Username, Home: u.HomeDir}
 	}
 	if a.User == "" {
 		a.User = os.Getenv("USER")
@@ -74,7 +74,7 @@ func CurrentAccount() Account {
 }
 
 // For expands the system file's [me] for an account.
-func (s *System) For(a Account) Me {
+func (s *System) For(a Login) Me {
 	feed := expandVars(s.Me.FeedFile, a, "")
 	if feed == "~" || strings.HasPrefix(feed, "~/") {
 		feed = filepath.Join(a.Home, strings.TrimPrefix(feed, "~"))
@@ -92,7 +92,7 @@ func (s *System) For(a Account) Me {
 
 // expandVars replaces %user, %home and (when twtxt isn't empty) %twtxt.
 // Anything else after a % is left as it is, so "%20" in a URL stays.
-func expandVars(s string, a Account, twtxt string) string {
+func expandVars(s string, a Login, twtxt string) string {
 	pairs := []string{"%user", a.User, "%home", a.Home}
 	if twtxt != "" {
 		pairs = append(pairs, "%twtxt", twtxt)

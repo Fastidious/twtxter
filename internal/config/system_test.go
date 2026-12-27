@@ -44,7 +44,7 @@ func TestSystemOnly(t *testing.T) {
 	if err != nil || len(warns) > 0 {
 		t.Fatalf("load: %v %v", err, warns)
 	}
-	a := CurrentAccount()
+	a := CurrentLogin()
 	want := Me{
 		Nick:     a.User,
 		URL:      "https://example.com/~" + a.User + "/twtxt.txt?x=%20",
@@ -73,7 +73,7 @@ func TestSystemThenUser(t *testing.T) {
 	if err != nil || len(warns) > 0 {
 		t.Fatalf("load: %v %v", err, warns)
 	}
-	if cfg.Me.Nick != CurrentAccount().User || !strings.HasPrefix(cfg.Me.URL, "https://example.com/~") || !cfg.SystemMe {
+	if cfg.Me.Nick != CurrentLogin().User || !strings.HasPrefix(cfg.Me.URL, "https://example.com/~") || !cfg.SystemMe {
 		t.Errorf("me = %+v, systemMe=%v", cfg.Me, cfg.SystemMe)
 	}
 	if cfg.UI.Theme != "ansi" || cfg.Sync.Interval.Duration != 30*time.Minute {
@@ -136,7 +136,7 @@ func TestSystemRefused(t *testing.T) {
 
 func TestExpandVars(t *testing.T) {
 	s := &System{Me: Me{Nick: "%user", FeedFile: "~/www/%user.txt", URL: "gopher://h/0/~%user/%twtxt/%nick%"}}
-	got := s.For(Account{User: "ann", Home: "/home/ann"})
+	got := s.For(Login{User: "ann", Home: "/home/ann"})
 	want := Me{Nick: "ann", FeedFile: "/home/ann/www/ann.txt", URL: "gopher://h/0/~ann/ann.txt/%nick%"}
 	if got != want {
 		t.Errorf("got %+v, want %+v", got, want)
