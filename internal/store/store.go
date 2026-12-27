@@ -135,18 +135,32 @@ func Open(path string) (*Store, error) {
 		}
 		dsn = "file:" + path
 	}
-	dsn += "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+	// Transactions lock from their start (_txlock): one that locked only on
+	// its first write would fail, not wait, when another twtxter wrote since.
+	dsn += "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // one writer; keeps SQLite simple and BUSY-free
 	s := &Store{db: db}
-	if err := s.migrate(); err != nil {
+	// Making a new file a WAL one doesn't wait while another twtxter does the
+	// same (busy_timeout is for the rest).
+	err = s.migrate()
+	for end := time.Now().Add(5 * time.Second); busy(err) && time.Now().Before(end); err = s.migrate() {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// busy reports whether an error is that something else has the database.
+func busy(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code()&0xff == 5 // SQLITE_BUSY
 }
 
 // Close closes the database.
@@ -297,11 +311,17 @@ func (s *Store) migrate() error {
 	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
 		return err
 	}
-	for i := v; i < len(migrations); i++ {
+	for v < len(migrations) {
 		tx, err := s.db.Begin()
 		if err != nil {
 			return err
 		}
+		// Another twtxter may have got here first.
+		if err := tx.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v >= len(migrations) {
+			tx.Rollback()
+			return err
+		}
+		i := v
 		if _, err := tx.Exec(migrations[i]); err != nil {
 			tx.Rollback()
 			return fmt.Errorf("migration %d: %w", i+1, err)
@@ -313,6 +333,7 @@ func (s *Store) migrate() error {
 		if err := tx.Commit(); err != nil {
 			return err
 		}
+		v++
 	}
 	return nil
 }

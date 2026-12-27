@@ -148,11 +148,12 @@ twtxter can have any number of local feeds and pod accounts, also several on one
 
 - **Adding one:** "Add a pod account…" and "Set up a local feed…" in the list. For a second account on the same pod, open the link in a browser signed in as that account.
 - **Removing one** never deletes a feed. For a local feed, twtxter forgets its settings: the feed file stays, and so does what's published. For a pod account, `d` is "Disconnect…".
-- **One is open at a time.** Only that one syncs, also in the background after `ctrl+z`; the others catch up when you open them.
+- **One is open at a time, and all of them sync,** also in the background after `ctrl+z`. The list and the palette show how much is unread in each, the status bar how much there is in the others (`14 unread elsewhere (a)`), and a mention in any of them notifies, with the account's name. A local feed whose file is missing waits until it's back.
+- **Only the open account publishes.** Should something in another one still wait to be published (after `ctrl+c`, say), it waits until you open that account.
 - **Switching** sends or publishes what's waiting first, as quitting does. If your local feed can't be published, twtxter stays on it and says why. Each account keeps its own unsent draft.
 - **Starting** opens the account used last. `twtxter --account ada@example.com` (or just `ada`, when only one account has that nick) opens another. `--account local` is the local feed in `config.toml`, or your only one.
 - **Each local feed is on its own:** its file, follows, read marks, bookmarks, publish command, delay and archiving. A feed never runs another one's publish command. Setup refuses an address, a feed file or a folder that another feed here has: archives have the same names in every folder, and a publish command can upload the whole folder.
-- **A feed on a pod isn't opened as a local feed too:** both would publish it, each without the other's changes. twtxter says which pod it's on, and `d` removes what's left of it here. twtxter looks this up when you switch to the local feed or set one up, not at every start; when it can't look (say, offline), a local feed you already have still opens.
+- **A feed on a pod isn't opened as a local feed too:** both would publish it, each without the other's changes. twtxter says which pod it's on, and `d` removes what's left of it here. It isn't synced either. twtxter looks this up when you switch to the local feed or set one up, not at every start; when it can't look (say, offline), a local feed you already have still opens.
 
 The first local feed is `[me]` in `config.toml`, with `[publish]` and `[archive]`, and the first pod account is `[pod]`. Each further one has a file in `accounts/` with the same tables: `[pod]`, or `[me]`, `[publish]` and `[archive]`, where what's left out has its default, not what `config.toml` says. Filters, keys, theme and the other settings in `config.toml` are shared by all accounts.
 
@@ -303,6 +304,8 @@ refresh = ["f5"]
 [twtxter] 14:03 lyse: Shipped the new tt2 release with…
 [twtxter] 14:05 prologic mentioned you: @me nice avatars…
 ```
+
+With [several accounts](#several-accounts), all of them sync. A twt in two of your timelines is printed once, and a mention says which account it's for (`prologic mentioned ada@example.com: …`).
 
 Run `twtxter` to open it again: that stops the background one, and a toast says what arrived. It also stops when the terminal closes. Hiding needs a shell to return to, so it isn't offered when twtxter is a window's or tmux pane's only command.
 

@@ -206,7 +206,11 @@ func (a *App) paletteEntries() []paletteEntry {
 		if a.isOpen(acc) {
 			continue
 		}
-		es = append(es, paletteEntry{section: accounts, label: "Switch to " + acc.Label(), run: func() tea.Cmd { return a.goToAccount(acc.Name()) }})
+		label := "Switch to " + acc.Label()
+		if s := readText(a.toRead(acc)); s != "" {
+			label += " (" + s + ")"
+		}
+		es = append(es, paletteEntry{section: accounts, label: label, run: func() tea.Cmd { return a.goToAccount(acc.Name()) }})
 	}
 	if a.onPod() {
 		add(accounts, ActConnect, "Connect again…")

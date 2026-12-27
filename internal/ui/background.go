@@ -2,12 +2,14 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -22,9 +24,21 @@ import (
 
 // Hiding in the background (ctrl+z): the interface starts a twtxter in the
 // background for its terminal and quits, giving the shell its prompt back.
-// That one syncs on, printing a line for each new twt and mention, until
-// twtxter runs again (which stops it and opens the interface) or the
-// terminal closes. See package background.
+// That one syncs on, every account, printing a line for each new twt and
+// mention, until twtxter runs again (which stops it and opens the
+// interface) or the terminal closes. See package background.
+
+// bgShared is what the accounts in the background share: the terminal, and
+// what they printed there.
+type bgShared struct {
+	several bool // there's more than one
+	mu      sync.Mutex
+	printed map[string]bool // twts, by hash: one in two timelines is printed once
+}
+
+func newBgShared(accounts int) *bgShared {
+	return &bgShared{several: accounts > 1, printed: map[string]bool{}}
+}
 
 // maxNotices caps the lines printed for one batch of new twts.
 const maxNotices = 5
@@ -104,11 +118,24 @@ func awayCounts(st *store.Store) (twts, mentions int) {
 
 // RunBackground is the twtxter in the background: it syncs as the
 // interface does and prints new twts and mentions to its stdout, the
-// terminal it was hidden in (o.Caps describes it, dark its mode), until
-// ctx ends, or gone (asked every few seconds) reports the terminal gone.
-// A publish held back by [publish] delay goes out on time.
-func RunBackground(ctx context.Context, o Options, dark bool, gone func() bool) error {
+// terminal it was hidden in (Options.Caps describes it, dark its mode),
+// until ctx ends, or gone (asked every few seconds) reports the terminal
+// gone. The first account is the one that was open: a publish of its feed
+// held back by [publish] delay goes out on time.
+func RunBackground(ctx context.Context, accounts []Options, dark bool, gone func() bool) error {
+	shared := newBgShared(len(accounts))
+	errs := make([]error, len(accounts))
+	var wg sync.WaitGroup
+	for i, o := range accounts {
+		wg.Go(func() { errs[i] = runInBackground(ctx, o, shared, i == 0, dark, gone) })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+func runInBackground(ctx context.Context, o Options, shared *bgShared, wasOpen, dark bool, gone func() bool) error {
 	a := New(o)
+	a.bg, a.bgPublishes = shared, wasOpen
 	if a.dark != dark {
 		a.dark = dark
 		a.applyTheme()
@@ -118,7 +145,7 @@ func RunBackground(ctx context.Context, o Options, dark bool, gone func() bool) 
 		return err
 	}
 	a.ix = ix
-	a.freshMentions(ix) // the mentions already there aren't news
+	a.news.Mentions(ix) // the mentions already there aren't news
 	for _, t := range ix.All {
 		a.bgMark = max(a.bgMark, t.ID)
 	}
@@ -147,8 +174,10 @@ func (a *App) runBackground(ctx context.Context, gone func() bool, check time.Du
 		if gone() {
 			return nil
 		}
-		a.publishHeld(ctx)
-		if due() {
+		if a.bgPublishes {
+			a.publishHeld(ctx)
+		}
+		if due() && !a.svc.FeedMissing() {
 			synced = time.Now()
 			a.now = synced
 			if a.syncOnce(ctx) && ctx.Err() == nil {
@@ -157,7 +186,7 @@ func (a *App) runBackground(ctx context.Context, gone func() bool, check time.Du
 					return err
 				}
 				a.ix = ix
-				if a.backgroundNotices(a.freshMentions(ix)) {
+				if a.backgroundNotices(a.news.Mentions(ix)) {
 					st := a.svc.Store
 					_ = st.Set(keyAwayNew, strconv.Itoa(a.bgNew))
 					_ = st.Set(keyAwayMentions, strconv.Itoa(a.bgMentions))
@@ -166,7 +195,7 @@ func (a *App) runBackground(ctx context.Context, gone func() bool, check time.Du
 		}
 		if a.onPod() {
 			if st, _ := a.svc.PodStatus(); st == core.PodLost {
-				a.printOut("\r\n" + a.st.err.Render("[twtxter] "+a.svc.Pod.Host()+" disconnected this app. Run twtxter to connect again.") + "\r\n")
+				a.printOut("\r\n" + a.st.err.Render("[twtxter] "+a.svc.Pod.Host()+" disconnected this app"+a.bgWhose()+". Run twtxter to connect again.") + "\r\n")
 				return nil
 			}
 		}
@@ -211,16 +240,20 @@ func (a *App) backgroundNotices(fresh []*store.Twt) bool {
 		}
 		news = append(news, t)
 	}
-	total := len(mentions) + len(news)
-	if total == 0 {
+	if len(mentions)+len(news) == 0 {
 		return false
-	}
-	shown := append(slices.Clone(mentions), news...)
-	for _, t := range shown {
-		a.bgPrinted[t.ID] = true
 	}
 	a.bgNew += len(news)
 	a.bgMentions += len(mentions)
+	for _, t := range slices.Concat(mentions, news) {
+		a.bgPrinted[t.ID] = true
+	}
+	news = a.bg.unprinted(mentions, news)
+	shown := slices.Concat(mentions, news)
+	total := len(shown)
+	if total == 0 {
+		return true // another account's timeline had them
+	}
 	// Mentions first, then the newest; printed oldest first, as a log.
 	if len(shown) > maxNotices {
 		shown = shown[:maxNotices]
@@ -238,11 +271,38 @@ func (a *App) backgroundNotices(fresh []*store.Twt) bool {
 	// Start on a line of our own: the cursor may be after a prompt.
 	a.printOut("\r\n" + strings.Join(lines, "\r\n") + "\r\n")
 	if len(mentions) > 0 {
-		if seq := a.terminalNotification("twtxter", a.mentionSummary(mentions)); seq != "" {
+		said := mentionSummary(a.authorNick(mentions[0]), len(mentions))
+		if a.bg.several {
+			said = a.who() + ": " + said
+		}
+		if seq := a.terminalNotification("twtxter", said); seq != "" {
+			a.bg.mu.Lock()
 			_, _ = io.WriteString(a.out, seq)
+			a.bg.mu.Unlock()
 		}
 	}
 	return true
+}
+
+// unprinted leaves out of news what another account printed, and takes
+// note of what's printed now. Mentions are always printed: each says whose
+// it is.
+func (b *bgShared) unprinted(mentions, news []*store.Twt) []*store.Twt {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	news = slices.DeleteFunc(news, func(t *store.Twt) bool { return b.printed[t.Hash] })
+	for _, t := range slices.Concat(mentions, news) {
+		b.printed[t.Hash] = true
+	}
+	return news
+}
+
+// bgWhose names the account when there are several: " (ada@pod.example)".
+func (a *App) bgWhose() string {
+	if !a.bg.several {
+		return ""
+	}
+	return " (" + a.who() + ")"
 }
 
 // noticeLine is the line printed for a twt in the background:
@@ -256,7 +316,11 @@ func (a *App) noticeLine(t *store.Twt, mention bool, width int) string {
 	}
 	line := st.faint.Render("[twtxter] "+stamp+" ") + st.author(t.FeedURL).Render(a.authorNick(t))
 	if mention {
-		line += " " + st.mentionMe.Render("mentioned you")
+		you := "you"
+		if a.bg.several {
+			you = a.who()
+		}
+		line += " " + st.mentionMe.Render("mentioned "+you)
 	}
 	line += st.faint.Render(":") + " " + strings.Join(strings.Fields(a.snippet(t)), " ")
 	return ansi.Truncate(line, width, "…")
@@ -265,6 +329,8 @@ func (a *App) noticeLine(t *store.Twt, mention bool, width int) string {
 // printOut writes to the terminal outside of Bubble Tea, downsampling
 // colours to what it supports.
 func (a *App) printOut(s string) {
+	a.bg.mu.Lock()
+	defer a.bg.mu.Unlock()
 	_, _ = lipgloss.Fprint(a.out, s)
 }
 

@@ -6,8 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"fmt"
 	"git.mills.io/fastidious/twtxter/search"
 	"git.mills.io/fastidious/twtxter/twtxt"
+	"path/filepath"
+	"sync"
 )
 
 func incoming(t *testing.T, hashURL, ts, text string) IncomingTwt {
@@ -363,5 +366,47 @@ func TestSearchTagsAndDates(t *testing.T) {
 		if strings.Join(got, "|") != strings.Join(want, "|") {
 			t.Errorf("%q found %q, want %q", q, got, want)
 		}
+	}
+}
+
+// Several twtxters, or several parts of one, can open a database at once,
+// also a new one, and write to it: they wait for each other.
+func TestOpenedSeveralTimes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new.db")
+	var wg sync.WaitGroup
+	for i := range 6 {
+		wg.Go(func() {
+			st, err := Open(path)
+			if err != nil {
+				t.Errorf("opening it: %v", err)
+				return
+			}
+			defer st.Close()
+			for n := range 10 {
+				f, err := st.UpsertFeed(fmt.Sprintf("https://%d.example/%d.txt", i, n), KindFollow, "x")
+				if err != nil {
+					t.Errorf("adding a feed: %v", err)
+					return
+				}
+				in := IncomingTwt{Hash: fmt.Sprintf("h%d-%d", i, n), HashVersion: 1}
+				in.Created, in.TSRaw, in.Text = time.Unix(int64(n), 0), "2026-01-01T00:00:00Z", "hello"
+				if _, err := st.ApplyFeed(context.Background(), f.ID, twtxt.Metadata{}, f.URL, []IncomingTwt{in}, false); err != nil {
+					t.Errorf("adding a twt: %v", err)
+					return
+				}
+				if err := st.MarkRead(in.Hash); err != nil {
+					t.Errorf("marking: %v", err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if ts, err := st.AllTwts(); len(ts) != 60 || err != nil {
+		t.Errorf("%d twts, %v", len(ts), err)
 	}
 }

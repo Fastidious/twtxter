@@ -130,17 +130,7 @@ func run() error {
 	}
 
 	if t, ok := background.FromEnv(); ok {
-		cfg, _, err := config.Load(paths.ConfigFile)
-		if err != nil {
-			return err
-		}
-		list, _ := cfg.Accounts()
-		acc, err := config.FindAccount(list, *account)
-		if err != nil {
-			return err
-		}
-		cfg.Use(acc)
-		return runBackground(cfg, paths, t)
+		return runBackground(paths, *account, t)
 	}
 	// Switching accounts, or adding or removing one, opens another.
 	p := program{paths: paths, debug: *debug}
@@ -281,6 +271,18 @@ func openAccount(cfg *config.Config, paths config.Paths) (*core.Service, *store.
 	return core.NewOnPod(cfg, st, pod.New(address, token, version), version), st, nil
 }
 
+// openAlone opens an account with a configuration of its own, apart from
+// the one shown.
+func openAlone(paths config.Paths, acc config.Account) (*core.Service, error) {
+	cfg, _, err := config.Load(paths.ConfigFile)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Use(acc)
+	svc, _, err := openAccount(cfg, paths)
+	return svc, err
+}
+
 // open shows the interface for an account, setting one up first if there's
 // none. again reports that it quit to open something else, and next what.
 func (p *program) open(sw ui.Switch) (next ui.Switch, again bool, err error) {
@@ -379,6 +381,7 @@ func (p *program) open(sw ui.Switch) (next ui.Switch, again bool, err error) {
 		Hide: func(t background.Terminal) error {
 			return hide(paths, p.debug, acc.Name(), t)
 		},
+		Open: func(other config.Account) (*core.Service, error) { return openAlone(paths, other) },
 	})
 	_, err = tea.NewProgram(app).Run()
 	app.Close()
@@ -390,9 +393,9 @@ func (p *program) open(sw ui.Switch) (next ui.Switch, again bool, err error) {
 	return next, again && err == nil, err
 }
 
-// hide starts the twtxter that keeps the account syncing in this terminal
-// once the interface quits (ctrl+z): this executable again, detached,
-// replacing any other.
+// hide starts the twtxter that keeps syncing in this terminal once the
+// interface quits (ctrl+z), account having been open: this executable
+// again, detached, replacing any other.
 func hide(paths config.Paths, debug bool, account string, t background.Terminal) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -427,8 +430,17 @@ func hide(paths config.Paths, debug bool, account string, t background.Terminal)
 
 // runBackground is the twtxter that syncs on once the interface is hidden,
 // printing new twts and mentions to the terminal t (see package
-// background).
-func runBackground(cfg *config.Config, paths config.Paths, t background.Terminal) error {
+// background): every account, the one that was open first.
+func runBackground(paths config.Paths, account string, t background.Terminal) error {
+	cfg, _, err := config.Load(paths.ConfigFile)
+	if err != nil {
+		return err
+	}
+	list, _ := cfg.Accounts()
+	acc, err := config.FindAccount(list, account)
+	if err != nil {
+		return err
+	}
 	release, err := background.Hold(paths.DataDir)
 	if errors.Is(err, background.ErrRunning) {
 		return nil
@@ -440,19 +452,26 @@ func runBackground(cfg *config.Config, paths config.Paths, t background.Terminal
 	// Let the interface that started us finish quitting.
 	background.WaitParent(5 * time.Second)
 
-	svc, st, err := openAccount(cfg, paths)
-	if err != nil {
-		return err
+	var accounts []ui.Options
+	for i, acc := range append([]config.Account{acc}, ui.OtherAccounts(paths.DataDir, list, acc.Name(), version)...) {
+		svc, err := openAlone(paths, acc)
+		if err != nil && i == 0 {
+			return err
+		}
+		if err != nil {
+			log.Printf("%s: %v", acc.Label(), err)
+			continue
+		}
+		defer svc.Store.Close()
+		accounts = append(accounts, ui.Options{
+			Service: svc,
+			Config:  svc.Cfg,
+			Paths:   paths,
+			Caps:    media.Caps{Term: t.Term, Tmux: t.Tmux},
+			Version: version,
+		})
 	}
-	defer st.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer stop()
-	o := ui.Options{
-		Service: svc,
-		Config:  cfg,
-		Paths:   paths,
-		Caps:    media.Caps{Term: t.Term, Tmux: t.Tmux},
-		Version: version,
-	}
-	return ui.RunBackground(ctx, o, t.Dark, func() bool { return t.Gone(os.Stdout) })
+	return ui.RunBackground(ctx, accounts, t.Dark, func() bool { return t.Gone(os.Stdout) })
 }

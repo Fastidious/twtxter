@@ -61,8 +61,10 @@ func (a *App) openSyncSettings() tea.Cmd {
 		a.cfg.Sync.Interval = config.Duration{Duration: interval}
 		a.cfg.Sync.RespectRefresh = respect
 		a.cfg.Discovery.PeekInterval = config.Duration{Duration: peek}
+		// The other local feeds start over, with these settings.
+		a.unwatch(config.Account.Local)
 		svc := a.svc
-		return tea.Batch(a.toast(toastOK, "Sync settings saved"), func() tea.Msg {
+		return tea.Batch(a.watchOthers(), a.toast(toastOK, "Sync settings saved"), func() tea.Msg {
 			return rescheduledMsg{svc.Reschedule()}
 		}), ""
 	}

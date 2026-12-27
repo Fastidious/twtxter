@@ -104,12 +104,11 @@ type App struct {
 	// archiveWarned: the user was told one is waiting to be published.
 	archiving, archiveWarned bool
 
-	knownMentions map[string]bool // by hash
-	firstIndex    bool
-	startTime     time.Time
-	since         time.Time
-	peeked        map[string]bool
-	discoverPeek  bool
+	news         core.News // tells the mentions that arrive
+	startTime    time.Time
+	since        time.Time
+	peeked       map[string]bool
+	discoverPeek bool
 
 	search      []*store.Twt
 	searchQuery string
@@ -135,20 +134,27 @@ type App struct {
 	next    *Switch // what to open once it quits
 	several bool    // there's more than one account
 
+	// Those that aren't open (see others.go).
+	openOther  func(config.Account) (*core.Service, error) // nil: only the open one syncs
+	others     []*other
+	fromOthers chan otherMsg
+
 	draft       string // unsent composer text
 	inactiveSel bool   // rendering the list's selection while another pane has focus
 	warnings    []string
 	notes       []string
 
 	// Hiding in the background (see background.go).
-	hide       func(background.Terminal) error // nil: unsupported
-	hidden     bool                            // quit to keep syncing in the background
-	awayNote   string                          // what arrived while hidden, for a toast
-	bgMark     int64                           // the highest twt ID when the background twtxter started
-	bgPrinted  map[int64]bool
-	bgNew      int
-	bgMentions int
-	out        io.Writer // the terminal, for printing in the background
+	hide        func(background.Terminal) error // nil: unsupported
+	hidden      bool                            // quit to keep syncing in the background
+	bg          *bgShared                       // what the accounts in the background share
+	awayNote    string                          // what arrived while hidden, for a toast
+	bgMark      int64                           // the highest twt ID when the background twtxter started
+	bgPrinted   map[int64]bool
+	bgPublishes bool // the account that was open, whose feed may wait to be published
+	bgNew       int
+	bgMentions  int
+	out         io.Writer // the terminal, for printing in the background
 }
 
 // Options configure a new App.
@@ -164,6 +170,9 @@ type Options struct {
 	// Hide starts a twtxter in the background for the terminal (see
 	// package background); nil where that isn't supported.
 	Hide func(background.Terminal) error
+	// Open opens another account than the one shown, to keep it up to date
+	// too; nil when only this one is to sync. Its store is closed after.
+	Open func(config.Account) (*core.Service, error)
 }
 
 // VersionLabel is how twtxter shows its version: "0.1.0 (abc1234)".
@@ -184,34 +193,35 @@ func New(o Options) *App {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	a := &App{
-		ctx:           ctx,
-		stop:          stop,
-		asked:         map[string]bool{},
-		svc:           o.Service,
-		cfg:           o.Config,
-		paths:         o.Paths,
-		keys:          km,
-		version:       o.Version,
-		commit:        o.Commit,
-		theme:         th,
-		dark:          o.Config.UI.Mode != "light",
-		focus:         paneList,
-		thread:        newThreadPane(o.Config.UI.ThreadView == "flat"),
-		grouped:       o.Config.UI.Timeline == "grouped",
-		cache:         map[string]string{},
-		raw:           map[int64]bool{},
-		now:           time.Now(),
-		knownMentions: map[string]bool{},
-		firstIndex:    true,
-		sideHidden:    o.Service.Store.Get(keySideHidden) == "1",
-		startTime:     time.Now(),
-		peeked:        map[string]bool{},
-		rects:         map[pane]rect{},
-		warnings:      warnings,
-		notes:         o.Notes,
-		hide:          o.Hide,
-		bgPrinted:     map[int64]bool{},
-		out:           os.Stdout,
+		ctx:         ctx,
+		stop:        stop,
+		asked:       map[string]bool{},
+		svc:         o.Service,
+		cfg:         o.Config,
+		paths:       o.Paths,
+		keys:        km,
+		version:     o.Version,
+		commit:      o.Commit,
+		theme:       th,
+		dark:        o.Config.UI.Mode != "light",
+		focus:       paneList,
+		thread:      newThreadPane(o.Config.UI.ThreadView == "flat"),
+		grouped:     o.Config.UI.Timeline == "grouped",
+		cache:       map[string]string{},
+		raw:         map[int64]bool{},
+		now:         time.Now(),
+		sideHidden:  o.Service.Store.Get(keySideHidden) == "1",
+		startTime:   time.Now(),
+		peeked:      map[string]bool{},
+		rects:       map[pane]rect{},
+		warnings:    warnings,
+		notes:       o.Notes,
+		hide:        o.Hide,
+		openOther:   o.Open,
+		bgPrinted:   map[int64]bool{},
+		bg:          newBgShared(1),
+		bgPublishes: true,
+		out:         os.Stdout,
 	}
 	a.media = media.NewManager(o.Caps, o.Paths.CacheDir+"/media", o.Config.Images.MaxBytes, o.Service.AnonymousUA())
 	a.media.Cache.Fetcher = o.Service.Fetcher // images on Gemini and Gopher
@@ -382,7 +392,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			cmds = append(cmds, a.toast(toastErr, "Loading data failed: "+msg.err.Error()))
 		} else {
+			first := a.ix == nil
 			cmds = append(cmds, a.applyIndex(msg.ix))
+			if first {
+				cmds = append(cmds, a.watchOthers())
+			}
 		}
 		if a.reloadPending {
 			a.reloadPending = false
@@ -420,6 +434,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case disconnectedMsg:
 		cmds = append(cmds, a.onDisconnected(msg))
+
+	case otherMsg:
+		cmds = append(cmds, a.onOther(msg))
 
 	case accountRemovedMsg:
 		cmds = append(cmds, a.onAccountRemoved(msg))
@@ -744,8 +761,8 @@ func (a *App) applyIndex(ix *core.Index) tea.Cmd {
 	}
 
 	// Mentions arriving after startup produce notifications.
-	if fresh := a.freshMentions(ix); len(fresh) > 0 {
-		cmds = append(cmds, a.notifyMentions(fresh))
+	if fresh := a.news.Mentions(ix); len(fresh) > 0 {
+		cmds = append(cmds, a.notifyMentions(mentionSummary(a.authorNick(fresh[0]), len(fresh))))
 	}
 	if a.view.kind == vDiscover && !a.discoverPeek {
 		cmds = append(cmds, a.peekSuggestions())
@@ -781,23 +798,6 @@ func timeLocale() string {
 		}
 	}
 	return ""
-}
-
-// freshMentions returns the unread mentions in ix that weren't in the
-// last index, newest first; none the first time, nor while an account on a
-// pod is being copied.
-func (a *App) freshMentions(ix *core.Index) []*store.Twt {
-	var fresh []*store.Twt
-	for _, t := range ix.Mentions() {
-		if !a.knownMentions[t.Hash] {
-			a.knownMentions[t.Hash] = true
-			if !a.firstIndex && !t.Read {
-				fresh = append(fresh, t)
-			}
-		}
-	}
-	a.firstIndex = ix.Copying
-	return fresh
 }
 
 // gapFill peeks at likely authors of a missing conversation start, or asks
@@ -839,18 +839,16 @@ func (a *App) peekSuggestions() tea.Cmd {
 	}
 }
 
-// mentionSummary says who mentioned you, for notifications; ts are the new
-// mentions, newest first.
-func (a *App) mentionSummary(ts []*store.Twt) string {
-	nick := a.authorNick(ts[0])
-	if len(ts) > 1 {
-		return fmt.Sprintf("%d new mentions (latest from @%s)", len(ts), nick)
+// mentionSummary says who mentioned you, for notifications: nick wrote the
+// latest of n new mentions.
+func mentionSummary(nick string, n int) string {
+	if n > 1 {
+		return fmt.Sprintf("%d new mentions (latest from @%s)", n, nick)
 	}
 	return fmt.Sprintf("@%s mentioned you", nick)
 }
 
-func (a *App) notifyMentions(ts []*store.Twt) tea.Cmd {
-	msg := a.mentionSummary(ts)
+func (a *App) notifyMentions(msg string) tea.Cmd {
 	var cmds []tea.Cmd
 	if a.cfg.Notify.Toast {
 		cmds = append(cmds, a.toast(toastMention, msg))
@@ -1305,22 +1303,34 @@ func (a *App) renderStatus() string {
 	st := a.st
 	name := strings.ToUpper(viewName(a.ix, a.view.kind))
 	left := st.pill.Render(name)
-	var parts []string
+	type part struct {
+		s     string
+		spare int // over 0: may go when space is short, the highest first
+	}
+	var parts []part
+	add := func(s string, spare int) { parts = append(parts, part{s, spare}) }
+	if a.several && !a.onPod() {
+		add(st.muted.Render(a.who()), 0)
+	}
 	switch {
 	case a.onPod():
-		parts = append(parts, a.podStatus())
+		add(a.podStatus(), 0)
 	case a.syncing:
 		prog := ""
 		if a.syncTotal > 0 {
 			prog = fmt.Sprintf(" %d/%d", a.syncDone, a.syncTotal)
 		}
-		parts = append(parts, st.accent.Render(a.spinner())+st.muted.Render(" syncing"+prog))
+		add(st.accent.Render(a.spinner())+st.muted.Render(" syncing"+prog), 1)
 	case !a.lastSync.IsZero():
 		s := "↻ synced " + relTime(a.lastSync, a.now)
 		if s == "↻ synced now" {
 			s = "↻ synced just now"
 		}
-		parts = append(parts, st.muted.Render(s))
+		add(st.muted.Render(s), 1)
+	}
+	more := a.elsewhere()
+	if more != "" {
+		add(more, 0)
 	}
 	follows := 0
 	errs := 0
@@ -1332,25 +1342,32 @@ func (a *App) renderStatus() string {
 			}
 		}
 	}
-	parts = append(parts, st.faint.Render(fmt.Sprintf("%d feeds", follows)))
+	add(st.faint.Render(fmt.Sprintf("%d feeds", follows)), 2)
 	if errs > 0 {
-		parts = append(parts, st.err.Render(fmt.Sprintf("%d failing", errs)))
+		add(st.err.Render(fmt.Sprintf("%d failing", errs)), 0)
 	}
 	if a.hooksRunning > 0 {
-		parts = append(parts, st.accent.Render(a.spinner())+st.muted.Render(" publishing"))
+		add(st.accent.Render(a.spinner())+st.muted.Render(" publishing"), 0)
 	} else if a.sending > 0 {
-		parts = append(parts, st.accent.Render(a.spinner())+st.muted.Render(" sending"))
+		add(st.accent.Render(a.spinner())+st.muted.Render(" sending"), 0)
 	} else if hold := a.holdStatus(); hold != "" {
-		parts = append(parts, hold)
+		add(hold, 0)
 	} else if a.svc.Unpublished() {
-		parts = append(parts, st.warn.Render("⇡ unpublished ("+a.keys.Keys(ActRetryHook)+")"))
+		add(st.warn.Render("⇡ unpublished ("+a.keys.Keys(ActRetryHook)+")"), 0)
 	}
-	if a.several && !a.onPod() {
-		parts = append([]string{st.muted.Render(a.who())}, parts...)
+	line := func() string {
+		ss := make([]string, len(parts))
+		for i, p := range parts {
+			ss[i] = p.s
+		}
+		return left + " " + strings.Join(ss, st.faint.Render(" · "))
 	}
-	leftS := left + " " + strings.Join(parts, st.faint.Render(" · "))
 	hints := a.hints()
-	return headerLine(leftS, hints, a.width)
+	// What's new in the other accounts takes the place of what matters less.
+	for spare := 2; spare > 0 && more != "" && ansi.StringWidth(line())+ansi.StringWidth(hints) >= a.width; spare-- {
+		parts = slices.DeleteFunc(parts, func(p part) bool { return p.spare == spare })
+	}
+	return headerLine(line(), hints, a.width)
 }
 
 // hints are the contextual key hints in the status bar. When they don't

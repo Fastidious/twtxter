@@ -269,8 +269,18 @@ func (o *accountsOverlay) View(a *App) string {
 		if r.acc != nil && i < 9 {
 			num = st.faint.Render(fmt.Sprint(i+1) + " ")
 		}
-		if r.acc != nil && a.isOpen(*r.acc) {
-			label += " " + st.success.Render("✓")
+		if r.acc != nil {
+			if a.isOpen(*r.acc) {
+				label += " " + st.success.Render("✓")
+			}
+			unread, mentions := a.toRead(*r.acc)
+			if s := readText(unread, mentions); s != "" {
+				style := st.unread
+				if mentions > 0 {
+					style = st.mentionMe
+				}
+				label += "  " + style.Render(s)
+			}
 		}
 		lines = append(lines, ansi.Truncate(marker+num+label, inner, "…"))
 		switch {
@@ -278,8 +288,10 @@ func (o *accountsOverlay) View(a *App) string {
 			text("Looking for it at " + hostOf(r.acc.Me.URL) + "…")
 		case r.why != "":
 			text(r.why)
-		case r.detail != "":
-			text(r.detail)
+		default:
+			if d := a.rowDetail(r); d != "" {
+				text(d)
+			}
 		}
 	}
 	said := ""
@@ -288,6 +300,22 @@ func (o *accountsOverlay) View(a *App) string {
 	}
 	lines = append(lines, said)
 	return a.modal("Accounts", strings.Join(lines, "\n"), "↑↓ or 1–9 choose · ⏎ open · d remove · esc close", w)
+}
+
+// rowDetail is what a row says under its account.
+func (a *App) rowDetail(r accountRow) string {
+	if r.acc != nil {
+		switch o := a.otherNamed(r.acc.Name()); {
+		case o == nil:
+		case o.at.Lost:
+			return "disconnected: open it to connect again"
+		case o.at.Missing:
+			return r.detail + ": the file is missing"
+		case o.at.Copying:
+			return "copying the account…"
+		}
+	}
+	return r.detail
 }
 
 func (o *accountsOverlay) position(a *App, w, h int) (int, int) {
@@ -326,6 +354,7 @@ func (a *App) removeAccount(acc config.Account) tea.Cmd {
 			return a.disconnectPod()
 		}
 		return a.confirm("Disconnect "+who+"?", podLeaveText(who), "Disconnect", func() tea.Cmd {
+			a.unwatch(func(b config.Account) bool { return b.Is(acc.Name()) })
 			path, dataDir, version := a.cfg.Path, a.paths.DataDir, a.version
 			return tea.Batch(a.toast(toastInfo, "Disconnecting…"), func() tea.Msg {
 				note, err := leavePod(path, dataDir, acc.Pod, func(ctx context.Context) error {
@@ -356,13 +385,14 @@ func (a *App) removeAccount(acc config.Account) tea.Cmd {
 		if open {
 			return a.switchTo(Switch{Remove: &acc, Notes: []string{note}})
 		}
+		a.unwatch(func(b config.Account) bool { return b.Is(acc.Name()) })
 		return a.onAccountRemoved(accountRemovedMsg{note, config.RemoveLocal(a.cfg.Path, acc)})
 	})
 }
 
 func (a *App) onAccountRemoved(m accountRemovedMsg) tea.Cmd {
 	if m.err != nil {
-		return a.toast(toastErr, "Not removed: "+m.err.Error())
+		return tea.Batch(a.toast(toastErr, "Not removed: "+m.err.Error()), a.watchOthers())
 	}
 	_, list := a.accountList()
 	a.several = len(list) > 1

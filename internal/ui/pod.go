@@ -54,7 +54,10 @@ func podSays(err error, client *pod.Client) string {
 }
 
 // Close ends what the interface has running on its own.
-func (a *App) Close() { a.stop() }
+func (a *App) Close() {
+	a.stop()
+	a.closeOthers()
+}
 
 // applies reports whether an action makes sense for the account: a pod
 // does some things by itself, and others only exist on one.

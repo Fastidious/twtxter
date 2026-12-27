@@ -288,6 +288,12 @@ func (s *Service) fetchFeed(ctx context.Context, f *store.Feed) SyncEvent {
 	res := s.Fetcher.Fetch(ctx, fetch.Request{URL: f.URL, ETag: f.ETag, LastModified: f.LastModified, UserAgent: ua})
 	ev := SyncEvent{Feed: f}
 	state := store.FetchState{Status: res.Status, ETag: res.ETag, LastModified: res.LastModified, PendingRedirect: res.PermanentRedirect}
+	if res.Err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		// We stopped asking (twtxter quits, or opens another account):
+		// that says nothing about the feed, which stays due.
+		ev.Err = ctx.Err()
+		return ev
+	}
 	if res.Err != nil {
 		state.Error = res.Err.Error()
 		var cc *fetch.CertChangedError
