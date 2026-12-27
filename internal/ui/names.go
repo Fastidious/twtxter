@@ -20,6 +20,14 @@ func domainOf(u string) string {
 	return strings.TrimPrefix(store.HostNick(u), "www.")
 }
 
+// nickLess orders feeds by nick, whatever its case, then by address.
+func nickLess(f, g *store.Feed) bool {
+	if a, b := strings.ToLower(f.DisplayNick()), strings.ToLower(g.DisplayNick()); a != b {
+		return a < b
+	}
+	return store.AddressLess(f.URL, g.URL)
+}
+
 // handle tells a feed apart: its domain, or host/path when another feed
 // with the same nick lives on the same domain (e.g. a multi-user pod).
 func (a *App) handle(nick, url string) string {

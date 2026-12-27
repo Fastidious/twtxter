@@ -273,7 +273,12 @@ func (c *composer) updateSuggestions(a *App) {
 			cands = append(cands, mentionCand{f.DisplayNick(), f.URL})
 		}
 	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].nick < cands[j].nick })
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].nick != cands[j].nick {
+			return cands[i].nick < cands[j].nick
+		}
+		return store.AddressLess(cands[i].url, cands[j].url)
+	})
 	if q != "" {
 		names := make([]string, len(cands))
 		for i, cd := range cands {

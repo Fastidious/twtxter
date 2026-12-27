@@ -1528,6 +1528,71 @@ func TestEmojiQuery(t *testing.T) {
 	}
 }
 
+// Feeds with the same nick keep their places, by address, each time a list
+// is built: moving in the sidebar builds it again.
+func TestSameNickKeepsOrder(t *testing.T) {
+	h := newHarness(t, media.ProtoHalfBlock)
+	h.size(120, 40)
+	var follows strings.Builder
+	for i, host := range []string{"d", "b", "e", "a", "c"} {
+		id := int64(1000 + i)
+		scheme := "https"
+		if host == "e" {
+			scheme = "http" // it's the address that counts
+		}
+		h.app.ix.Feeds[id] = &store.Feed{ID: id, URL: scheme + "://" + host + ".example/twtxt.txt", Kind: store.KindFollow, Nick: "zoe"}
+		fmt.Fprintf(&follows, "# follow = zed https://%s.example/zed.txt\n", host)
+	}
+	h.app.ix.Feeds[1000].Meta = twtxt.ParseBytes([]byte(follows.String())).Meta
+	h.app.openComposer(composeNew, nil, "", "")
+	c := h.app.overlays[len(h.app.overlays)-1].(*composer)
+	c.ta.SetValue("@zoe")
+
+	// The hosts of the URLs that end in path, in order.
+	hosts := func(path string, urls []string) string {
+		var b strings.Builder
+		for _, u := range urls {
+			if strings.HasSuffix(u, ".example"+path) && len(domainOf(u)) == len("a.example") {
+				b.WriteString(domainOf(u)[:1])
+			}
+		}
+		return b.String()
+	}
+	for range 50 {
+		var side, feeds, discover, mentions []string
+		h.app.side.build(h.app.ix, h.app.view)
+		for _, it := range h.app.side.items {
+			side = append(side, it.url)
+		}
+		h.app.view = view{kind: vFeeds}
+		for _, it := range h.app.buildItems() {
+			if f, ok := it.(feedItem); ok {
+				feeds = append(feeds, f.f.URL)
+			}
+		}
+		for _, sg := range h.app.ix.Suggestions() {
+			discover = append(discover, sg.URL)
+		}
+		c.updateSuggestions(h.app)
+		for _, m := range c.sugg {
+			mentions = append(mentions, m.url)
+		}
+		for _, l := range []struct{ name, got, want string }{
+			{"sidebar", hosts("/twtxt.txt", side), "abcde"},
+			{"Feeds", hosts("/twtxt.txt", feeds), "abcde"},
+			{"Discover", hosts("/zed.txt", discover), "abcde"},
+			{"mentions", hosts("/twtxt.txt", mentions), "abcde"[:composerPreviewRows]},
+		} {
+			if l.got != l.want {
+				t.Errorf("%s: %q, want %q", l.name, l.got, l.want)
+			}
+		}
+		if t.Failed() {
+			return
+		}
+	}
+}
+
 // ":gri" in the composer suggests the emoji whose shortcodes start with
 // "gri"; tab or enter puts the one picked in place of the shortcode.
 func TestComposerEmojiShortcodes(t *testing.T) {

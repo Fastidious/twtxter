@@ -113,9 +113,7 @@ func (s *sidebar) build(ix *core.Index, current view) {
 			}
 		}
 	}
-	sort.Slice(feeds, func(i, j int) bool {
-		return strings.ToLower(feeds[i].DisplayNick()) < strings.ToLower(feeds[j].DisplayNick())
-	})
+	sort.Slice(feeds, func(i, j int) bool { return nickLess(feeds[i], feeds[j]) })
 	if len(feeds) > 0 {
 		items = append(items, sideItem{header: true, label: fmt.Sprintf("FOLLOWING · %d", len(feeds))})
 	}

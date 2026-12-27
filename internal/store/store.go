@@ -83,6 +83,22 @@ func HostNick(u string) string {
 	return u
 }
 
+// AddressLess orders feed URLs by address, whatever their scheme. Lists
+// sorted by nick use it for feeds with the same one: nicks aren't unique,
+// and the feeds come from maps, so they'd swap places at random.
+func AddressLess(a, b string) bool {
+	address := func(u string) string {
+		if i := strings.Index(u, "://"); i >= 0 {
+			u = u[i+3:]
+		}
+		return strings.ToLower(strings.TrimPrefix(u, "www."))
+	}
+	if x, y := address(a), address(b); x != y {
+		return x < y
+	}
+	return a < b
+}
+
 // Twt is a stored twt joined with its feed and user state.
 type Twt struct {
 	ID          int64

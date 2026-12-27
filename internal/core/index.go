@@ -664,7 +664,10 @@ func (ix *Index) Suggestions() []*Suggestion {
 		if li, lj := lastTwt(out[i]), lastTwt(out[j]); len(out[i].FollowedBy) == 0 && !li.Equal(lj) {
 			return li.After(lj)
 		}
-		return out[i].Nick < out[j].Nick
+		if out[i].Nick != out[j].Nick {
+			return out[i].Nick < out[j].Nick
+		}
+		return store.AddressLess(out[i].URL, out[j].URL)
 	})
 	return out
 }

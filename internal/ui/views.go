@@ -108,7 +108,7 @@ func (a *App) buildItems() []item {
 			if pi != pj {
 				return pi
 			}
-			return strings.ToLower(fs[i].DisplayNick()) < strings.ToLower(fs[j].DisplayNick())
+			return nickLess(fs[i], fs[j])
 		})
 		for _, f := range fs {
 			items = append(items, feedItem{f})
