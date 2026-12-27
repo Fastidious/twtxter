@@ -569,6 +569,9 @@ func (m *setupModel) submitYou(v []string) (tea.Cmd, string) {
 	if nick == "" || strings.ContainsAny(nick, " \t") {
 		return nil, "Please choose a nick without spaces"
 	}
+	if msg := quotedHook(hook); msg != "" {
+		return nil, msg
+	}
 	var follows []twtxt.Follow
 	if m.takeThem {
 		follows = m.offer

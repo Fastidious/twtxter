@@ -3,6 +3,8 @@ package ui
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -62,6 +64,9 @@ func (a *App) openPublishSettings() tea.Cmd {
 	fm.extraRows = publishOutputRows
 	fm.extra = func() []string { return o.output(a) }
 	fm.submit = func(v []string) (tea.Cmd, string) {
+		if msg := quotedHook(v[0]); msg != "" {
+			return nil, msg
+		}
 		timeout, msg := parseHookTimeout(v[1])
 		if msg != "" {
 			return nil, msg
@@ -114,6 +119,38 @@ const (
 	archiveOff = "Off"
 	archiveOn  = "On"
 )
+
+// quotedHook says what's wrong with a publish command that's all in quotes,
+// as when it's copied from config.toml with those around it: the shell takes
+// it for the name of one program. "" when it isn't, or when it may be such a
+// name, as of a script in a folder with a space in its name.
+func quotedHook(hook string) string {
+	hook = strings.TrimSpace(hook)
+	if len(hook) < 2 {
+		return ""
+	}
+	q, in := hook[:1], hook[1:len(hook)-1]
+	switch {
+	case !strings.HasSuffix(hook, q):
+		return ""
+	case q == "'" && !strings.Contains(in, q):
+	case q == `"` && !strings.Contains(strings.NewReplacer(`\\`, "", `\"`, "").Replace(in), q):
+	default:
+		return ""
+	}
+	words := strings.Fields(in)
+	if len(words) < 2 {
+		return ""
+	}
+	program := func(s string) bool {
+		_, err := exec.LookPath(config.ExpandHome(os.ExpandEnv(s)))
+		return err == nil
+	}
+	if program(in) || strings.Contains(words[0], "/") && !program(words[0]) {
+		return ""
+	}
+	return "Remove the " + q + " around the command: the shell takes it for one name"
+}
 
 // parseArchiveLimits reads the archive limits; an empty one is the default
 // (for keep, one that fits a small limit, as when the config is loaded).
@@ -178,6 +215,9 @@ func (o *publishOverlay) test(a *App) tea.Cmd {
 	}
 	hook := strings.TrimSpace(o.fm.fields[0].value())
 	timeout, msg := parseHookTimeout(o.fm.fields[1].value())
+	if msg == "" {
+		msg = quotedHook(hook)
+	}
 	if msg != "" {
 		o.fm.err = msg
 		return nil

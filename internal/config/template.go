@@ -26,7 +26,8 @@ feed_file = {{feed_file}}
 #   hook = 'rsync -az "$TWTXTER_FEED_FILE" me@host:/var/www/twtxt.txt'
 # When the feed has a folder of its own (archives included), sync the folder:
 #   hook = 'rsync -az "$TWTXTER_FEED_DIR/" me@host:/var/www/twtxt/'
-#   hook = 'cd "$TWTXTER_FEED_DIR" && git add -A && git commit -qm twtxt && git push -q'
+# Or commit and push just the feed and its archives, in a git repository:
+#   hook = 'cd "$TWTXTER_FEED_DIR" && git add twtxt*.txt && { git diff --cached --quiet -- twtxt*.txt || git commit -qm twtxt -- twtxt*.txt; } && git push -q'
 # twtxter refuses $TWTXTER_FEED_DIR when the feed sits directly in your home
 # folder, so a mistake can't publish everything in it.
 hook = {{hook}}

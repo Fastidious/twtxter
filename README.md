@@ -245,9 +245,12 @@ hook = 'rsync -az "$TWTXTER_FEED_DIR/" me@example.com:/var/www/twtxt/'
 # just what changed
 hook = 'echo "$TWTXTER_CHANGED_FILES" | xargs -I{} scp {} me@example.com:/var/www/twtxt/'
 
-# a git repository served by GitHub/Codeberg Pages
-hook = 'cd "$TWTXTER_FEED_DIR" && git add -A && git commit -qm "twtxt: $TWTXTER_ACTION" && git push -q'
+# a git repository served by GitHub/Codeberg Pages: commits just the feed
+# (twtxt.txt here) and its archives, and still pushes if the last push failed
+hook = 'cd "$TWTXTER_FEED_DIR" && git add twtxt*.txt && { git diff --cached --quiet -- twtxt*.txt || git commit -qm "twtxt: $TWTXTER_ACTION" -- twtxt*.txt; } && git push -q'
 ```
+
+The outer single quotes are `config.toml`'s. In the app's forms, enter the command without them.
 
 Guards against accidents:
 

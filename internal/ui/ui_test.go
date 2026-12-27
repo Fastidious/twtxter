@@ -843,6 +843,67 @@ func TestPublishingSettings(t *testing.T) {
 	}
 }
 
+func TestQuotedHook(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my scripts")
+	script := filepath.Join(dir, "publish")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SCRIPTS", dir)
+	for hook, quoted := range map[string]bool{
+		`'cd "$TWTXTER_FEED_DIR" && git push -q'`:       true,
+		` "cd \"$TWTXTER_FEED_DIR\" && git push -q" `:   true,
+		`'/bin/sh -c true'`:                             true,
+		`cd "$TWTXTER_FEED_DIR" && git push -q`:         false,
+		`"$HOME/bin/publish" "$TWTXTER_FEED_FILE"`:      false,
+		`'publish' 'my feed'`:                           false,
+		`"publish"`:                                     false,
+		`"` + script + `"`:                              false,
+		`"$SCRIPTS/publish"`:                            false,
+		`"$SCRIPTS/publish now"`:                        true,
+		`"$TWTXTER_FEED_DIR/not here/publish the feed"`: false,
+		`'`: false,
+		``:  false,
+	} {
+		if msg := quotedHook(hook); (msg != "") != quoted {
+			t.Errorf("quotedHook(%s) = %q", hook, msg)
+		}
+	}
+}
+
+// A publish command in quotes is neither saved nor run.
+func TestPublishingSettingsQuotedHook(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(100, 48)
+	h.app.cfg.Path = filepath.Join(t.TempDir(), "config.toml")
+	if err := config.WriteNew(h.app.cfg.Path, h.app.cfg.Me, "old-hook"); err != nil {
+		t.Fatal(err)
+	}
+	h.app.openPublishSettings()
+	o := h.app.overlays[len(h.app.overlays)-1].(*publishOverlay)
+	o.fm.fields[0].input.SetValue(`'echo "$TWTXTER_ACTION" && true'`)
+	const want = "Remove the ' around the command: the shell takes it for one name"
+	if cmd := o.test(h.app); cmd != nil || o.running || !strings.Contains(ansi.Strip(o.View(h.app)), want) {
+		t.Errorf("testing it: running %v, %q", o.running, o.fm.err)
+	}
+	o.fm.err = ""
+	h.app.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if len(h.app.overlays) == 0 || !strings.Contains(ansi.Strip(o.View(h.app)), want) {
+		t.Errorf("saving it: %q", o.fm.err)
+	}
+	if cfg, _, err := config.Load(h.app.cfg.Path); err != nil || cfg.Publish.Hook != "old-hook" {
+		t.Errorf("saved %q, %v", cfg.Publish.Hook, err)
+	}
+	o.fm.fields[0].input.SetValue(`echo "$TWTXTER_ACTION" && true`)
+	h.app.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if len(h.app.overlays) != 0 {
+		t.Errorf("without the quotes: %q", o.fm.err)
+	}
+}
+
 func TestParseArchiveLimits(t *testing.T) {
 	for _, tt := range []struct {
 		maxTwts  string

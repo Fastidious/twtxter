@@ -148,6 +148,11 @@ func TestSetupImportsPublishedFeed(t *testing.T) {
 	if s := f.screen(); !strings.Contains(s, "Found your feed at") || !strings.Contains(s, "2 twts, 1 follow") || strings.Contains(s, "gives its URL") {
 		t.Errorf("step 2 screen: %s", s)
 	}
+	f.m.you.fields[1].input.SetValue(`'cd "$TWTXTER_FEED_DIR" && true'`)
+	if press(f.m, "ctrl+s") || !strings.Contains(f.m.you.err, "Remove the '") || f.m.result != nil {
+		t.Errorf("a publish command in quotes: %q", f.m.you.err)
+	}
+	f.m.you.fields[1].input.SetValue("")
 	if !press(f.m, "ctrl+s") {
 		t.Fatalf("not done: %s", f.m.you.err)
 	}
