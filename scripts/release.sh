@@ -110,4 +110,8 @@ git tag -a -m "Release $tag" "$tag"
 git push origin "refs/tags/$tag"
 # Word splitting is wanted: GORELEASER may be "go run …@version".
 $GORELEASER release --clean ${NOTES:+--release-notes "$NOTES"}
+# Every release's archives stay on the Git server until removed: drop the
+# files of releases older than the newest five (tags and notes stay).
+"$(dirname "$0")/prune-release-files.sh" 5 ||
+	echo "release: pruning old release files failed; the release itself is published" >&2
 echo "Released: https://git.mills.io/fastidious/twtxter/releases/tag/$tag"
