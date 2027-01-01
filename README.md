@@ -114,6 +114,7 @@ XDG locations, also on macOS:
 | Config | `~/.config/twtxter/config.toml` |
 | Accounts after the first local feed and the first on a pod | `~/.config/twtxter/accounts/<nick>@<host>.toml` |
 | Custom themes | `~/.config/twtxter/themes/*.toml` |
+| Spelling dictionaries and the words you added | `~/.config/twtxter/dictionaries/` |
 | Database (cache, read state, bookmarks) | `~/.local/share/twtxter/twtxter.db` |
 | The same for each further local feed | `~/.local/share/twtxter/feeds/<nick>@<host>/twtxter.db` |
 | The accounts used last | `~/.local/share/twtxter/recent-accounts.json` |
@@ -284,7 +285,9 @@ In the reading pane, `↑` `↓` `PgUp` `PgDn` and the mouse wheel scroll throug
 In the composer:
 
 - `⏎` inserts a line break (stored as U+2028), `ctrl+s` sends, and `esc` keeps a new twt as a draft.
+- `ctrl+o` makes the box bigger, up to most of the window, and smaller again. It stays that way until you quit.
 - `ctrl+e` opens `$VISUAL` (or `$EDITOR`, or `vi`).
+- Misspelled words are underlined, and `ctrl+l` (or `F7`) goes through them with a menu of suggestions: see [Spelling](#spelling).
 - `@` completes the feeds you follow.
 - `:` and the start of a shortcode or an emoji's name suggest emoji (`:gri` offers 😀 😁 😬, `:loud` finds 😭); `tab` or `⏎` picks one, and a complete shortcode like `:tada:` becomes 🎉 at its closing colon.
 
@@ -295,6 +298,21 @@ Rebind anything in the config, with the action names in [`internal/ui/keys.go`](
 reply = ["r", "ctrl+r"]   # keys claimed here are removed from other actions
 refresh = ["f5"]
 ```
+
+### Spelling
+
+Misspelled words are underlined as you write. `ctrl+l` opens a menu on the one at the cursor, or the next one: `↑` `↓` and `⏎` pick a suggestion, add the word to your dictionary or ignore it in this twt, `ctrl+l` again goes to the next word, and `esc` closes it. Nothing leaves your computer.
+
+Mentions, links, hashtags, code, quotes, the nicks of those you follow and words with capitals inside (`GitHub`, `HTTP`) aren't checked.
+
+British English (`en_GB`, with "-ise") is built in. For another language, put its [Hunspell](https://hunspell.github.io) dictionary, a `.aff` and a `.dic` file, in `~/.config/twtxter/dictionaries/` ([LibreOffice has many](https://github.com/LibreOffice/dictionaries)) and name it in the config:
+
+```toml
+[spelling]
+languages = ["en_GB", "es_ES"]   # es_ES.aff and es_ES.dic; a word is right if it's in any of them
+```
+
+Dictionaries installed on the system in `/usr/share/hunspell` work by name too. A `.dic` file alone is a plain list of words, one per line, and an `en_GB.dic` of yours replaces the built-in one. The words you add are in `personal.txt` in the same folder, one per line. Changes to these files are read when twtxter starts.
 
 ## In the background
 
@@ -334,6 +352,7 @@ twtxter writes a commented `config.toml` on the first run (not [on a shared serv
 | `ui.sidebar_width`, `ui.thread_ratio` | `26`, `60` | layout: the reading pane's percentage of the width |
 | `ui.preview_lines` | `2` | preview lines per list row (1–3) |
 | `ui.show_domain` | `"always"` | the domain next to nicks: `always`, `ambiguous` (when two known feeds share a nick) or `never` |
+| `spelling.enabled`, `spelling.languages` | `true`, `["en_GB"]` | check the spelling as you write, and with which dictionaries (see [Spelling](#spelling)) |
 | `images.protocol` | `"auto"` | `kitty`, `iterm2`, `sixel`, `halfblock`, `identicon` (generated avatars only, nothing fetched) or `none` |
 | `images.avatars`, `images.inline_media` | `true`, `true` | |
 | `notify.toast`, `notify.terminal` | `true`, `"auto"` | terminal: `osc9`, `osc777`, `osc99`, `bell`, `off` |
@@ -421,6 +440,7 @@ To try a shared server's setup without root, build with `-ldflags "-X git.mills.
 | `avatar` | the pixel-art avatar of a feed without one, and the seed of every author color |
 | `internal/media` | terminal probing and image rendering |
 | `emoji` | emoji shortcodes from GitHub's [gemoji](https://github.com/github/gemoji) (`go generate ./emoji` refreshes them) |
+| `spell` | spell checking with Hunspell dictionaries, and the British English one from [SCOWL](http://wordlist.aspell.net) (`go generate ./spell` fetches it) |
 | `internal/ui` | Bubble Tea models |
 
 ### Releasing
@@ -439,4 +459,4 @@ make release TAG=v0.2.0
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The emoji shortcodes come from GitHub's gemoji, also MIT: its notice is in [emoji/gemoji.txt](emoji/gemoji.txt).
+MIT. See [LICENSE](LICENSE). The emoji shortcodes come from GitHub's gemoji, also MIT: its notice is in [emoji/gemoji.txt](emoji/gemoji.txt). The British English dictionary comes from SCOWL, under the permissive licences in [spell/README_en_GB-ise.txt](spell/README_en_GB-ise.txt).

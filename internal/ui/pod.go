@@ -290,9 +290,12 @@ func (a *App) onSent(msg sentMsg) tea.Cmd {
 	if msg.err != nil {
 		stay := a.stay()
 		what := "What you wrote is still here to send again"
-		if c, ok := msg.from.(*composer); ok && c.mode != composeEdit {
-			c.unsent = true
-			what += ", or keep as a draft"
+		if c, ok := msg.from.(*composer); ok {
+			c.resize(a) // the window may have changed meanwhile
+			if c.mode != composeEdit {
+				c.unsent = true
+				what += ", or keep as a draft"
+			}
 		}
 		// Below whatever was opened since.
 		a.overlays = append([]overlay{msg.from}, a.overlays...)

@@ -8,12 +8,14 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 
@@ -25,10 +27,12 @@ import (
 
 // The composer has a fixed shape so it never jumps while you type: the text
 // area scrolls internally, and @-mention and :emoji suggestions borrow the
-// preview's slot.
+// preview's slot. ctrl+o switches between this size and most of the window.
 const (
+	composerWidth       = 84
 	composerTextRows    = 8
 	composerPreviewRows = 4
+	composerMaxWidth    = 120 // maximized: longer lines are hard to read
 )
 
 type composeMode int
@@ -45,6 +49,9 @@ type composer struct {
 	to      *store.Twt
 	ta      textarea.Model
 	width   int
+	slot    int // rows of the preview and the suggestions
+	textY   int // the row of the box where the text starts, as last drawn
+	sp      spelling
 	sugg    []mentionCand
 	emo     []emoji.Match // emoji for the :shortcode being typed
 	emoQ    string        // the shortcode emo was found for
@@ -99,14 +106,11 @@ func (a *App) openComposer(mode composeMode, to *store.Twt, body, prefix string)
 	if mode == composeReply || mode == composeBranch {
 		c.start = strings.TrimSpace(text)
 	}
-	w := min(84, a.width-6)
 	ta := textarea.New()
 	ta.ShowLineNumbers = false
 	ta.Prompt = ""
 	ta.CharLimit = 0
 	ta.MaxHeight = 0
-	ta.SetWidth(w - 4)
-	ta.SetHeight(composerTextRows)
 	ta.SetVirtualCursor(true)
 	ta.KeyMap.LineEnd = key.NewBinding(key.WithKeys("end"))
 	ta.KeyMap.LinePrevious = key.NewBinding(key.WithKeys("up"))
@@ -116,12 +120,48 @@ func (a *App) openComposer(mode composeMode, to *store.Twt, body, prefix string)
 	if mode == composeReply || mode == composeBranch {
 		ta.Placeholder = "Write your reply…"
 	}
-	ta.SetValue(text)
-	ta.MoveToEnd()
-	ta.Focus()
-	c.ta, c.width = ta, w
+	c.ta = ta
+	c.layout(a)
+	c.ta.SetValue(text)
+	c.ta.MoveToEnd()
+	c.ta.Focus()
+	c.sp = newSpelling(a, to)
 	a.overlays = append(a.overlays, c)
-	return nil
+	return a.loadSpeller()
+}
+
+// layout sizes the box for the window: the usual size, or when maximized
+// most of the window, a third of the added rows going to the preview.
+func (c *composer) layout(a *App) {
+	width, rows, slot := composerWidth, composerTextRows, composerPreviewRows
+	if a.composerMax {
+		// Around the text and the preview: the border, the title, the rule
+		// and the footer, and what a reply or an edit says above the text.
+		around := 7
+		switch c.mode {
+		case composeReply, composeBranch:
+			around += 2
+		case composeEdit:
+			around += 3
+		}
+		extra := max(a.height-3-around-rows-slot, 0)
+		width, rows, slot = composerMaxWidth, rows+extra-extra/3, slot+extra/3
+	}
+	c.width, c.slot = min(width, a.width-6), slot
+	c.ta.SetWidth(c.width - 4)
+	c.reveal(rows)
+}
+
+// reveal makes the text box rows high and scrolls it to the cursor.
+func (c *composer) reveal(rows int) {
+	_ = c.ta.View() // wraps the text anew, which the scrolling goes by
+	c.ta.SetHeight(rows)
+}
+
+// resize lays the box out again once it's open.
+func (c *composer) resize(a *App) {
+	c.layout(a)
+	c.updateSuggestions(a)
 }
 
 // openReply opens the composer for a reply to t, in its conversation or
@@ -243,7 +283,7 @@ func (c *composer) suggCount() int { return len(c.sugg) + len(c.emo) }
 // scrollToSel scrolls the emoji suggestions, which can outnumber the rows
 // of the slot, to show the selected one.
 func (c *composer) scrollToSel() {
-	c.suggTop = max(min(c.suggTop, c.suggSel), c.suggSel-composerPreviewRows+1)
+	c.suggTop = max(min(c.suggTop, c.suggSel, max(len(c.emo)-c.slot, 0)), c.suggSel-c.slot+1)
 }
 
 func (c *composer) updateSuggestions(a *App) {
@@ -290,8 +330,8 @@ func (c *composer) updateSuggestions(a *App) {
 		}
 		cands = out
 	}
-	if len(cands) > composerPreviewRows {
-		cands = cands[:composerPreviewRows]
+	if len(cands) > c.slot {
+		cands = cands[:c.slot]
 	}
 	c.sugg = cands
 	c.suggSel = min(c.suggSel, max(len(cands)-1, 0))
@@ -328,8 +368,13 @@ func (c *composer) replaceBeforeCursor(n int, ins string) {
 	n = min(n, col)
 	lines[row] = string(r[:col-n]) + ins + string(r[col:])
 	c.ta.SetValue(strings.Join(lines, "\n"))
-	// Back to the cursor's line. CursorDown steps through the rows of a
-	// wrapped line first, so step until the line is reached.
+	c.moveTo(row, col-n+utf8.RuneCountInString(ins))
+}
+
+// moveTo puts the cursor at a character of a line, and in view.
+func (c *composer) moveTo(row, col int) {
+	// CursorDown steps through the rows of a wrapped line first, so step
+	// until the line is reached.
 	c.ta.MoveToBegin()
 	for c.ta.Line() < row {
 		l, cl := c.ta.Line(), c.ta.Column()
@@ -338,7 +383,8 @@ func (c *composer) replaceBeforeCursor(n int, ins string) {
 			break
 		}
 	}
-	c.ta.SetCursorColumn(col - n + utf8.RuneCountInString(ins))
+	c.ta.SetCursorColumn(col)
+	c.reveal(c.ta.Height())
 }
 
 func (c *composer) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
@@ -349,6 +395,12 @@ func (c *composer) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 		}
 		c.ta.SetValue(strings.TrimRight(m.text, "\n"))
 		c.ta.MoveToEnd()
+		c.sp.menu, c.sp.typing = nil, false
+		return false, nil
+	case spellIdleMsg:
+		if m.c == c && m.seq == c.sp.seq {
+			c.sp.typing = false
+		}
 		return false, nil
 	case tea.KeyPressMsg:
 		if c.confirm {
@@ -367,6 +419,11 @@ func (c *composer) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 			}
 			a.draft = c.draftText(a)
 			return true, nil
+		}
+		if c.sp.menu != nil {
+			if done, cmd := c.updateMenu(a, m.String()); done {
+				return false, cmd
+			}
 		}
 		if n := c.suggCount(); n > 0 {
 			switch m.String() {
@@ -419,14 +476,29 @@ func (c *composer) Update(a *App, msg tea.Msg) (bool, tea.Cmd) {
 			return true, c.submit(a, false)
 		case "ctrl+e":
 			return false, c.editor()
+		case "ctrl+o":
+			a.composerMax = !a.composerMax
+			c.resize(a)
+			return false, nil
+		case "ctrl+l", "f7":
+			return false, c.nextTypo(a)
 		}
 	}
 	var cmd tea.Cmd
+	before := c.ta.Value()
 	c.ta, cmd = c.ta.Update(msg)
 	if k, ok := msg.(tea.KeyPressMsg); ok && k.Text == ":" {
 		c.closeShortcode()
 	}
 	c.updateSuggestions(a)
+	if c.ta.Value() != before {
+		c.sp.menu, c.sp.typing = nil, true
+		c.sp.seq++
+		idle := spellIdleMsg{c, c.sp.seq}
+		cmd = tea.Batch(cmd, tea.Tick(spellIdle, func(time.Time) tea.Msg { return idle }))
+	} else if _, ok := msg.(tea.KeyPressMsg); ok {
+		c.sp.typing = false
+	}
 	return false, cmd
 }
 
@@ -551,7 +623,13 @@ func (c *composer) View(a *App) string {
 		}
 		parts = append(parts, "")
 	}
-	parts = append(parts, c.ta.View())
+	// Above the text: the border, the title and a blank row, and parts,
+	// which wrap in a narrow window.
+	c.textY = 3
+	for _, p := range parts {
+		c.textY += lipgloss.Height(ansi.Wrap(p, inner, ""))
+	}
+	parts = append(parts, c.boxView(a))
 
 	// A fixed-height slot below the text area shows either the @-mention or
 	// :emoji suggestions or the live preview, so the box never changes size.
@@ -560,12 +638,12 @@ func (c *composer) View(a *App) string {
 	switch {
 	case len(c.emo) > 0:
 		rule := strings.Repeat("┄", inner)
-		if n := len(c.emo); n > composerPreviewRows {
+		if n := len(c.emo); n > c.slot {
 			pos := fmt.Sprintf(" %d/%d", c.suggSel+1, n)
 			rule = strings.Repeat("┄", max(inner-ansi.StringWidth(pos), 0)) + pos
 		}
 		parts = append(parts, st.faint.Render(rule))
-		for i := c.suggTop; i < min(c.suggTop+composerPreviewRows, len(c.emo)); i++ {
+		for i := c.suggTop; i < min(c.suggTop+c.slot, len(c.emo)); i++ {
 			e := c.emo[i]
 			pad := strings.Repeat(" ", max(3-ansi.StringWidth(e.Char), 1))
 			code, mark := st.muted.Render(":"+e.Code+":"), "  "
@@ -587,8 +665,8 @@ func (c *composer) View(a *App) string {
 		parts = append(parts, st.faint.Render(strings.Repeat("─", inner)))
 		doc := twtxt.ParseText(text)
 		lines := a.renderDoc(&doc, bodyOpts{width: inner - 2}).lines
-		if len(lines) > composerPreviewRows {
-			lines = append(lines[:composerPreviewRows-1], st.faint.Render("…"))
+		if len(lines) > c.slot {
+			lines = append(lines[:c.slot-1], st.faint.Render("…"))
 		}
 		for _, l := range lines {
 			slot = append(slot, "  "+l)
@@ -597,7 +675,7 @@ func (c *composer) View(a *App) string {
 		parts = append(parts, st.faint.Render(strings.Repeat("─", inner)))
 		slot = append(slot, "  "+st.faint.Render("A preview of your twt appears here as you type."))
 	}
-	for len(slot) < composerPreviewRows {
+	for len(slot) < c.slot {
 		slot = append(slot, "")
 	}
 	parts = append(parts, slot...)
@@ -622,6 +700,22 @@ func (c *composer) View(a *App) string {
 	} else if c.unsent && c.mode != composeEdit {
 		keys = "ctrl+s send again · ctrl+e editor · esc keep as a draft"
 	}
+	size := " · ctrl+o bigger"
+	if a.composerMax {
+		size = " · ctrl+o smaller"
+	}
+	hints := []string{size}
+	if len(c.findTypos(a)) > 0 {
+		hints = []string{" · ctrl+l spelling", size}
+	}
+	for _, h := range hints {
+		if ansi.StringWidth(keys+h)+ansi.StringWidth(count)+1 <= inner {
+			keys += h
+		}
+	}
+	if c.sp.menu != nil {
+		keys = "⏎ choose · ctrl+l next word · esc close"
+	}
 	if c.confirm {
 		keys = st.warn.Render("Orphan the replies? y to save · any key to go back")
 	}
@@ -630,8 +724,9 @@ func (c *composer) View(a *App) string {
 	}
 	foot := headerLine(st.faint.Render(keys), count, inner)
 	if a.namesAccount() {
-		title = ansi.Truncate(title+" · "+a.who(), inner, "…")
+		title += " · " + a.who()
 	}
+	title = ansi.Truncate(title, inner, "…")
 	return a.modal(title, strings.Join(parts, "\n"), foot, w)
 }
 

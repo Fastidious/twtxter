@@ -93,6 +93,13 @@ type UI struct {
 	HideBots     bool   `toml:"hide_bots"`
 }
 
+// Spelling is the spell checking in the composer.
+type Spelling struct {
+	Enabled bool `toml:"enabled"`
+	// Languages name the dictionaries: a word is right if it's in any.
+	Languages []string `toml:"languages"`
+}
+
 type Images struct {
 	Protocol    string `toml:"protocol"` // auto | kitty | iterm2 | sixel | halfblock | identicon | none
 	Avatars     bool   `toml:"avatars"`
@@ -152,6 +159,7 @@ type Config struct {
 	Publish   Publish             `toml:"publish"`
 	Sync      Sync                `toml:"sync"`
 	UI        UI                  `toml:"ui"`
+	Spelling  Spelling            `toml:"spelling"`
 	Images    Images              `toml:"images"`
 	Notify    Notify              `toml:"notify"`
 	Discovery Discovery           `toml:"discovery"`
@@ -195,6 +203,7 @@ func Default() *Config {
 			PreviewLines: 2,
 			ShowDomain:   "always",
 		},
+		Spelling:  Spelling{Enabled: true, Languages: []string{"en_GB"}},
 		Images:    Images{Protocol: "auto", Avatars: true, InlineMedia: true, MaxBytes: 8 << 20},
 		Notify:    Notify{Toast: true, Terminal: "auto"},
 		Discovery: Discovery{Peek: true, PeekInterval: dur(time.Hour), MaxPeekFeeds: 200, Local: true},
@@ -207,6 +216,7 @@ func Default() *Config {
 type Paths struct {
 	ConfigFile string
 	ThemesDir  string
+	DictDir    string // spelling dictionaries, and the user's own words
 	DataDir    string
 	CacheDir   string
 }
@@ -225,6 +235,7 @@ func DefaultPaths() Paths {
 	return Paths{
 		ConfigFile: filepath.Join(cfg, "config.toml"),
 		ThemesDir:  filepath.Join(cfg, "themes"),
+		DictDir:    filepath.Join(cfg, "dictionaries"),
 		DataDir:    filepath.Join(xdg("XDG_DATA_HOME", ".local/share"), "twtxter"),
 		CacheDir:   filepath.Join(xdg("XDG_CACHE_HOME", ".cache"), "twtxter"),
 	}

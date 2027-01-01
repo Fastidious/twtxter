@@ -56,7 +56,7 @@ func newPodHarness(t *testing.T, opts ...func(*config.Config)) *podHarness {
 	}
 	t.Cleanup(func() { st.Close() })
 	svc := core.NewOnPod(cfg, st, pod.New(p.URL, podtest.Token, "test"), "test")
-	paths := config.Paths{ConfigFile: cfg.Path, ThemesDir: dir, DataDir: dir, CacheDir: dir}
+	paths := config.Paths{ConfigFile: cfg.Path, ThemesDir: dir, DictDir: dir, DataDir: dir, CacheDir: dir}
 	app := New(Options{Service: svc, Config: cfg, Paths: paths, Caps: media.Caps{CellW: 8, CellH: 16, Term: "test"}, Version: "test"})
 	t.Cleanup(app.Close)
 	h.harness = &harness{t: t, app: app, svc: svc}

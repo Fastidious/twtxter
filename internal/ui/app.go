@@ -22,6 +22,7 @@ import (
 	"git.mills.io/fastidious/twtxter/internal/store"
 	"git.mills.io/fastidious/twtxter/internal/theme"
 	"git.mills.io/fastidious/twtxter/search"
+	"git.mills.io/fastidious/twtxter/spell"
 )
 
 type pane int
@@ -140,7 +141,14 @@ type App struct {
 	fromOthers chan otherMsg
 
 	draft       string // unsent composer text
-	inactiveSel bool   // rendering the list's selection while another pane has focus
+	composerMax bool   // the composer takes most of the window
+
+	// Spell checking (see spelling.go).
+	speller      *spell.Speller // nil until a composer needs it, and when it's off
+	spellLoading bool
+	spellGen     int // counts what changes which words are right
+
+	inactiveSel bool // rendering the list's selection while another pane has focus
 	warnings    []string
 	notes       []string
 
@@ -368,6 +376,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.width < 100 && a.focus == paneSide {
 			a.focus = paneList
 		}
+		for _, o := range a.overlays {
+			if c, ok := o.(*composer); ok {
+				c.resize(a)
+			}
+		}
 
 	case tea.BackgroundColorMsg:
 		if a.cfg.UI.Mode == "auto" {
@@ -528,6 +541,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			cmds = append(cmds, a.toast(toastErr, msg.err.Error()))
 		}
+
+	case spellerMsg:
+		cmds = append(cmds, a.onSpeller(msg))
 
 	case infoMsg:
 		cmds = append(cmds, a.toast(toastInfo, string(msg)))
@@ -1103,7 +1119,12 @@ func (a *App) View() tea.View {
 		}); ok {
 			x, y = fo.position(a, w, h)
 		}
-		layers = append(layers, lipgloss.NewLayer(box).X(x).Y(y).Z(10+i))
+		layers = append(layers, lipgloss.NewLayer(box).X(x).Y(y).Z(10+2*i))
+		if c, ok := o.(*composer); ok {
+			if menu, x, y := c.popup(a, x, y); menu != "" {
+				layers = append(layers, lipgloss.NewLayer(menu).X(x).Y(y).Z(11+2*i))
+			}
+		}
 	}
 	if t := a.renderToasts(); t != "" {
 		w, _ := lipgloss.Size(t)

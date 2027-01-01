@@ -116,6 +116,7 @@ func run() error {
 	}
 	paths.ConfigFile = *cfgPath
 	paths.ThemesDir = filepath.Join(filepath.Dir(*cfgPath), "themes")
+	paths.DictDir = filepath.Join(filepath.Dir(*cfgPath), "dictionaries")
 
 	log.SetOutput(io.Discard)
 	if *debug {

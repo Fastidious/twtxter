@@ -57,6 +57,7 @@ archives:
     files:
       - README.md
       - LICENSE
+      - spell/README_en_GB-ise.txt
 
 checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"

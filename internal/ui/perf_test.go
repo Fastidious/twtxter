@@ -75,7 +75,7 @@ func TestPerformance(t *testing.T) {
 	}
 	t.Logf("BuildIndex: %v (%d twts)", time.Since(start), len(ix.All))
 
-	paths := config.Paths{ConfigFile: filepath.Join(dir, "c.toml"), ThemesDir: dir, DataDir: dir, CacheDir: dir}
+	paths := config.Paths{ConfigFile: filepath.Join(dir, "c.toml"), ThemesDir: dir, DictDir: dir, DataDir: dir, CacheDir: dir}
 	app := New(Options{Service: svc, Config: cfg, Paths: paths, Caps: media.Caps{Inline: media.ProtoIdenticon, Overlay: media.ProtoHalfBlock, CellW: 8, CellH: 16}, Version: "perf"})
 	app.Update(tea.WindowSizeMsg{Width: 160, Height: 48})
 	start = time.Now()
