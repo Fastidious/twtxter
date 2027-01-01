@@ -284,6 +284,7 @@ In the reading pane, `↑` `↓` `PgUp` `PgDn` and the mouse wheel scroll throug
 In the composer:
 
 - `⏎` inserts a line break (stored as U+2028), `ctrl+s` sends, and `esc` keeps a new twt as a draft.
+- `ctrl+o` makes the box bigger, up to most of the window, and smaller again. It stays that way until you quit.
 - `ctrl+e` opens `$VISUAL` (or `$EDITOR`, or `vi`).
 - `@` completes the feeds you follow.
 - `:` and the start of a shortcode or an emoji's name suggest emoji (`:gri` offers 😀 😁 😬, `:loud` finds 😭); `tab` or `⏎` picks one, and a complete shortcode like `:tada:` becomes 🎉 at its closing colon.

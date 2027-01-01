@@ -140,6 +140,7 @@ type App struct {
 	fromOthers chan otherMsg
 
 	draft       string // unsent composer text
+	composerMax bool   // the composer takes most of the window
 	inactiveSel bool   // rendering the list's selection while another pane has focus
 	warnings    []string
 	notes       []string
@@ -367,6 +368,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.cache = map[string]string{}
 		if a.width < 100 && a.focus == paneSide {
 			a.focus = paneList
+		}
+		for _, o := range a.overlays {
+			if c, ok := o.(*composer); ok {
+				c.resize(a)
+			}
 		}
 
 	case tea.BackgroundColorMsg:

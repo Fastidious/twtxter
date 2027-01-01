@@ -532,6 +532,70 @@ func TestComposerHasFixedHeight(t *testing.T) {
 	h.dump("composer-fixed")
 }
 
+// ctrl+o makes the composer take most of the window, and back. The text, the
+// cursor and the size survive, and it always fits.
+func TestComposerMaximize(t *testing.T) {
+	h := newHarness(t, media.ProtoIdenticon)
+	h.size(160, 48)
+	root := h.app.ix.Timeline()[0]
+	top := func() *composer { return h.app.overlays[len(h.app.overlays)-1].(*composer) }
+	ctrlO := tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl}
+	for mode, open := range map[string]func(){
+		"new":   func() { h.app.openComposer(composeNew, nil, "", "") },
+		"reply": func() { h.app.openReply(root, false) },
+		"edit":  func() { h.app.openComposer(composeEdit, root, "text", "") },
+	} {
+		h.app.overlays, h.app.composerMax = nil, false
+		h.size(160, 48)
+		open()
+		c := top()
+		text := strings.Repeat("some words that wrap ", 60) + "\nthe end"
+		c.ta.SetValue(text)
+		c.ta.MoveToEnd()
+		view := func() string { return ansi.Strip(c.View(h.app)) }
+		small := view()
+		if !strings.Contains(small, "ctrl+o bigger") {
+			t.Errorf("%s: no hint:\n%s", mode, small)
+		}
+		h.app.Update(ctrlO)
+		h.dump("composer-max-" + mode)
+		if got := lipgloss.Height(view()); got != 45 {
+			t.Errorf("%s: maximized height %d, want 45", mode, got)
+		}
+		if got := lipgloss.Width(view()); got != composerMaxWidth {
+			t.Errorf("%s: maximized width %d, want %d", mode, got, composerMaxWidth)
+		}
+		// A smaller window, then a bigger one, while it's open.
+		for _, sz := range [][2]int{{80, 30}, {200, 60}} {
+			h.size(sz[0], sz[1])
+			if w, ht := lipgloss.Width(view()), lipgloss.Height(view()); w > sz[0] || ht != sz[1]-3 {
+				t.Errorf("%s: %dx%d in a window of %v", mode, w, ht, sz)
+			}
+			if !strings.Contains(ansi.Strip(c.ta.View()), "the end") {
+				t.Errorf("%s: the cursor's line is out of view at %v", mode, sz)
+			}
+		}
+		h.size(160, 48)
+		h.app.Update(ctrlO)
+		if got := lipgloss.Height(view()); got != lipgloss.Height(small) {
+			t.Errorf("%s: height %d after ctrl+o twice, want %d", mode, got, lipgloss.Height(small))
+		}
+		if !strings.Contains(ansi.Strip(c.ta.View()), "the end") {
+			t.Errorf("%s: the cursor's line is out of view once smaller", mode)
+		}
+		if c.ta.Value() != text {
+			t.Errorf("%s: the text changed", mode)
+		}
+		// The next one opens as the last one was left.
+		h.app.Update(ctrlO)
+		h.app.overlays = nil
+		open()
+		if got := lipgloss.Height(top().View(h.app)); got != 45 {
+			t.Errorf("%s: the next composer is %d high, want 45", mode, got)
+		}
+	}
+}
+
 // A followed feed also peeked under another of its URLs (https for http)
 // is one person: @-autocomplete offers it once.
 func TestMentionSuggestionsSkipCopies(t *testing.T) {
