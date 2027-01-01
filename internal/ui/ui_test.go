@@ -74,7 +74,7 @@ func newHarness(t *testing.T, proto media.Protocol) *harness {
 	go svc.Sync(context.Background(), false, ch)
 	for range ch {
 	}
-	paths := config.Paths{ConfigFile: filepath.Join(dir, "config.toml"), ThemesDir: dir, DataDir: dir, CacheDir: dir}
+	paths := config.Paths{ConfigFile: filepath.Join(dir, "config.toml"), ThemesDir: dir, DictDir: dir, DataDir: dir, CacheDir: dir}
 	caps := media.Caps{Inline: proto, Overlay: proto, CellW: 8, CellH: 16, Term: "test"}
 	app := New(Options{Service: svc, Config: cfg, Paths: paths, Caps: caps, Version: "test"})
 	h := &harness{t: t, app: app, fx: fx, svc: svc}

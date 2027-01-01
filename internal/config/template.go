@@ -59,6 +59,10 @@ preview_lines = 2         # lines of text previewed per list row (1-3)
 show_domain = "always"    # show the feed's domain next to nicks: always | ambiguous | never
 hide_bots = false
 
+[spelling]
+enabled = true            # underline misspelled words as you write; ctrl+l goes through them
+languages = ["en_GB"]     # en_GB is built in; others are <name>.aff and <name>.dic in dictionaries/
+
 [images]
 protocol = "auto"         # auto | kitty | iterm2 | sixel | halfblock | identicon | none
 avatars = true
